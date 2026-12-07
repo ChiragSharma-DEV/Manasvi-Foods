@@ -1,0 +1,43 @@
+databases:
+  - name: manasvi-foods-db
+    databaseName: canteen_db
+    user: canteen
+    plan: free
+    region: singapore
+
+services:
+  - type: web
+    name: manasvi-foods-api
+    runtime: node
+    plan: free
+    region: singapore
+    branch: main
+    rootDir: backend
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DB_CLIENT
+        value: postgres
+      - key: DATABASE_URL
+        fromDatabase:
+          name: manasvi-foods-db
+          property: connectionString
+      - key: CANTEEN_TIMEZONE
+        value: Asia/Kolkata
+      - key: CANTEEN_NAME
+        value: Manasvi Foods
+      - key: JWT_SECRET
+        generateValue: true
+      - key: QR_HMAC_SECRET
+        generateValue: true
+      - key: CORS_ORIGIN
+        sync: false
+      - key: STAFF_DEFAULT_PASSWORD
+        sync: false
+      - key: ADMIN_DEFAULT_PASSWORD
+        sync: false
+      - key: PAYMENT_PROVIDER
+        value: mock
