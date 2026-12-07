@@ -1,34 +1,39 @@
 import { useState } from 'react';
+import { resolveDishPhoto } from '../../data/dishMedia';
 
 const CATEGORY_ART: Record<string, { bg: string; emoji: string }> = {
-  'South Indian': { bg: '#FEF3C7', emoji: '🥞' },
-  Snacks: { bg: '#FFEDD5', emoji: '🥟' },
-  'Rolls & Combos': { bg: '#DCFCE7', emoji: '🌯' },
-  Meals: { bg: '#DBEAFE', emoji: '🍛' },
-  Beverages: { bg: '#F3E8FF', emoji: '☕' },
+  'South Indian': { bg: '#E7ECE2', emoji: '🥞' },
+  Snacks: { bg: '#EFE4D6', emoji: '🥟' },
+  'Rolls & Combos': { bg: '#ECE2DC', emoji: '🌯' },
+  Meals: { bg: '#EFE7D8', emoji: '🍛' },
+  Beverages: { bg: '#E8E3DA', emoji: '☕' },
 };
 
 export function FoodThumb({
   name,
   category,
   imageUrl,
+  className = 'food-thumb',
+  loading = 'lazy',
 }: {
   name: string;
   category: string;
   imageUrl?: string;
+  className?: string;
+  loading?: 'eager' | 'lazy';
 }) {
   const [imgFailed, setImgFailed] = useState(false);
-  const art = CATEGORY_ART[category] ?? { bg: '#F3EFE8', emoji: '🍽️' };
+  const art = CATEGORY_ART[category] ?? { bg: '#EFEAE0', emoji: '🍽️' };
+  const resolvedSrc = resolveDishPhoto(name, category, imageUrl);
 
-  if (imageUrl && !imgFailed) {
+  if (resolvedSrc && !imgFailed) {
     return (
       <img
-        src={imageUrl}
+        src={resolvedSrc}
         alt={name}
-        loading="lazy"
-        width={64}
-        height={64}
-        className="food-thumb"
+        loading={loading}
+        decoding="async"
+        className={className}
         onError={() => setImgFailed(true)}
       />
     );

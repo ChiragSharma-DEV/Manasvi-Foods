@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api, formatRupees } from '../api';
-import { Badge, Button, Card, EmptyState, FoodThumb, Modal, Skeleton, Toast } from '../components/ui';
+import { Badge, Button, EmptyState, FoodThumb, Modal, Skeleton, Toast } from '../components/ui';
+import { HERO_EDITORIAL_SLIDES, resolveDishPhoto } from '../data/dishMedia';
 import { useI18n } from '../i18n/translations';
 import { MenuItem, Order, PickupSlot, StudentProfile } from '../types';
 
@@ -49,8 +50,31 @@ export function StudentOrderPage({
   const [waitEstimate, setWaitEstimate] = useState<{ activeOrders: number; estimatedWaitMinutes: number } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  // Editorial Hero & Showcase Interaction State
+  const [activeHeroIdx, setActiveHeroIdx] = useState(0);
+  const [railTab, setRailTab] = useState<'overview' | 'ingredients'>('overview');
+  const [autoCycle, setAutoCycle] = useState(() => {
+    if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      return false;
+    }
+    return true;
+  });
+  const [heroHovered, setHeroHovered] = useState(false);
+
+  // Menu Filter & Cart State
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [search, setSearch] = useState('');
+  const [vegOnly, setVegOnly] = useState(false);
+  const [favoritesOnly, setFavoritesOnly] = useState(false);
+  const [favorites, setFavorites] = useState<Record<string, boolean>>(() => {
+    try {
+      return JSON.parse(localStorage.getItem('mf_favorites') || '{}') as Record<string, boolean>;
+    } catch {
+      return {};
+    }
+  });
+  const [detailItem, setDetailItem] = useState<MenuItem | null>(null);
   const [cart, setCart] = useState<Record<string, number>>({});
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [studentName, setStudentName] = useState(student?.name ?? '');
@@ -60,6 +84,7 @@ export function StudentOrderPage({
   const [submitting, setSubmitting] = useState(false);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
 
+  // Student OTP Login State
   const [otpOpen, setOtpOpen] = useState(false);
   const [otpPhone, setOtpPhone] = useState('');
   const [otpName, setOtpName] = useState('');
@@ -68,6 +93,14 @@ export function StudentOrderPage({
   const [devOtpHint, setDevOtpHint] = useState<string | null>(null);
   const [otpError, setOtpError] = useState<string | null>(null);
   const [pastOrders, setPastOrders] = useState<Order[]>([]);
+
+  useEffect(() => {
+    if (!autoCycle || heroHovered) return;
+    const timer = setInterval(() => {
+      setActiveHeroIdx((prev) => (prev + 1) % HERO_EDITORIAL_SLIDES.length);
+    }, 5500);
+    return () => clearInterval(timer);
+  }, [autoCycle, heroHovered]);
 
   useEffect(() => {
     if (student) {
@@ -125,12 +158,34 @@ export function StudentOrderPage({
   const filteredMenu = useMemo(() => {
     return menu.filter((item) => {
       const catOk = selectedCategory === 'All' || item.category === selectedCategory;
+      const vegOk = !vegOnly || item.isVeg;
+      const favOk = !favoritesOnly || Boolean(favorites[item.id]);
       const q = search.trim().toLowerCase();
       const searchOk =
         !q || item.name.toLowerCase().includes(q) || item.description.toLowerCase().includes(q);
-      return catOk && searchOk;
+      return catOk && vegOk && favOk && searchOk;
     });
-  }, [menu, selectedCategory, search]);
+  }, [menu, selectedCategory, vegOnly, favoritesOnly, favorites, search]);
+
+  const activeSlide = HERO_EDITORIAL_SLIDES[activeHeroIdx];
+
+  const findMenuMatch = (name: string): MenuItem | undefined => {
+    const needle = name.toLowerCase();
+    return menu.find((m) => m.name.toLowerCase().includes(needle));
+  };
+
+  const activeHeroItem = useMemo(
+    () => findMenuMatch(activeSlide.matchName) ?? menu[activeHeroIdx % Math.max(1, menu.length)],
+    [menu, activeSlide.matchName, activeHeroIdx]
+  );
+
+  const toggleFavorite = (id: string) => {
+    setFavorites((prev) => {
+      const next = { ...prev, [id]: !prev[id] };
+      localStorage.setItem('mf_favorites', JSON.stringify(next));
+      return next;
+    });
+  };
 
   const cartSummary = useMemo(() => {
     let count = 0;
@@ -158,6 +213,10 @@ export function StudentOrderPage({
       }
       return { ...prev, [item.id]: next };
     });
+  };
+
+  const scrollToSection = (id: string) => {
+    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
   const handleRequestOtp = async (e: React.FormEvent) => {
@@ -286,188 +345,638 @@ export function StudentOrderPage({
     }
   };
 
+  const heroImageSrc = activeHeroItem
+    ? resolveDishPhoto(activeHeroItem.name, activeHeroItem.category, activeHeroItem.imageUrl)
+    : activeSlide.image;
+
+  const isHeroItemOut = activeHeroItem
+    ? !activeHeroItem.isAvailable ||
+      (activeHeroItem.remainingStock !== null && activeHeroItem.remainingStock <= 0)
+    : false;
+
   return (
-    <div className="stack">
-      <Card className="stack">
-        <div className="row">
-          <div>
-            <h1 style={{ margin: 0, fontSize: '1.25rem' }}>{t('orderHeadline')}</h1>
-            <p className="muted" style={{ margin: '2px 0 0' }}>
-              {waitEstimate
-                ? `Est. prep time: ~${waitEstimate.estimatedWaitMinutes} min (${waitEstimate.activeOrders} active in kitchen)`
-                : 'Pay via UPI and get your instant token & counter coupons.'}
-            </p>
-          </div>
-          <div>
-            {student ? (
-              <div className="row" style={{ gap: 8 }}>
-                <Badge tone="READY">
-                  {student.name} ({student.phone})
-                </Badge>
-                <Button variant="outline" size="sm" onClick={onStudentLogout}>
-                  {t('signOut')}
-                </Button>
+    <div>
+      {/* ====================================================================
+          SECTION 1: IMMERSIVE IMAGE-LED EDITORIAL HERO
+          ==================================================================== */}
+      <section
+        className={`editorial-hero ${cartSummary.count > 0 ? 'has-cart' : ''}`}
+        aria-label="Featured dishes"
+        onMouseEnter={() => setHeroHovered(true)}
+        onMouseLeave={() => setHeroHovered(false)}
+      >
+        <div className="hero-ribbon-wrap" aria-hidden="true">
+          <svg
+            className="hero-ribbon-svg"
+            viewBox="0 0 1440 760"
+            preserveAspectRatio="none"
+            fill="none"
+          >
+            <path
+              className="hero-ribbon-path"
+              d="M-120,620 C240,560 440,220 790,190 C1120,160 1280,30 1560,-40 L1560,180 C1280,250 1120,380 790,410 C450,440 240,730 -120,760 Z"
+              fill={activeSlide.ribbonColor}
+            />
+          </svg>
+        </div>
+
+        <div className="editorial-container" style={{ margin: 'auto' }}>
+          <div className="hero-grid">
+            {/* Left/Center Stage: Giant Circular Plate + Oversized Stacked Title */}
+            <div className="hero-stage">
+              <div key={`plate-${activeSlide.indexLabel}`} className="hero-plate-frame">
+                <img
+                  src={heroImageSrc}
+                  alt={activeHeroItem?.name ?? activeSlide.shortLabel}
+                  className="hero-plate-img"
+                  loading="eager"
+                  decoding="async"
+                />
               </div>
-            ) : (
-              <Button variant="outline" size="sm" onClick={() => setOtpOpen(true)}>
-                {t('studentSignIn')}
-              </Button>
-            )}
-          </div>
-        </div>
 
-        {pastOrders.length > 0 && (
-          <div className="row" style={{ background: 'var(--surface-alt)', padding: 10, borderRadius: 10 }}>
-            <span className="muted">
-              Last order: <strong>Token #{pastOrders[0].tokenNo ?? '—'}</strong> (
-              {pastOrders[0].items.map((i) => `${i.quantity}x ${i.itemName}`).join(', ')})
-            </span>
-            <Button size="sm" onClick={() => handleReorder(pastOrders[0])}>
-              {t('reorderLast')}
-            </Button>
-          </div>
-        )}
+              <div key={`title-${activeSlide.indexLabel}`} className="hero-title-group">
+                <div className="hero-eyebrow">{activeSlide.eyebrow}</div>
+                <h1 className="hero-display-title">
+                  <span>{activeSlide.titleLine1}</span>
+                  <span>{activeSlide.titleLine2}</span>
+                </h1>
 
-        <input
-          className="input"
-          aria-label="Search menu items"
-          placeholder={t('searchPlaceholder')}
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-        />
-        <div className="chips" role="tablist" aria-label="Menu categories">
-          {categories.map((cat) => (
-            <button
-              key={cat}
-              role="tab"
-              aria-selected={selectedCategory === cat}
-              className={`chip ${selectedCategory === cat ? 'active' : ''}`}
-              onClick={() => setSelectedCategory(cat)}
-            >
-              {cat === 'All' ? t('allCategories') : cat}
-            </button>
-          ))}
-        </div>
-      </Card>
-
-      {menuFromCache && (
-        <div
-          role="status"
-          aria-live="polite"
-          style={{
-            background: '#FEF3C7',
-            color: '#92400E',
-            border: '1px solid #F59E0B',
-            borderRadius: 10,
-            padding: '10px 14px',
-            fontWeight: 600,
-          }}
-        >
-          ⚠️ {t('menuOutdatedNotice')}
-        </div>
-      )}
-
-      {error && <Toast type="error" message={error} onDismiss={() => setError(null)} />}
-      {loading && <Skeleton count={4} height={82} />}
-
-      {!loading && filteredMenu.length === 0 ? (
-        <EmptyState
-          icon="🔍"
-          title="No matching dishes"
-          description="Try clearing your search or choosing another category."
-          action={
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                setSearch('');
-                setSelectedCategory('All');
-              }}
-            >
-              Show Full Menu
-            </Button>
-          }
-        />
-      ) : (
-        <div className="grid-2">
-          {filteredMenu.map((item) => {
-            const qty = cart[item.id] ?? 0;
-            const isOut = !item.isAvailable || (item.remainingStock !== null && item.remainingStock <= 0);
-            return (
-              <div key={item.id} className={`card menu-card ${isOut ? 'sold-out' : ''}`}>
-                <FoodThumb name={item.name} category={item.category} imageUrl={item.imageUrl} />
-                <div style={{ flex: 1 }}>
-                  <div className="row" style={{ justifyContent: 'flex-start', gap: 6 }}>
-                    <span
-                      role="img"
-                      aria-label={item.isVeg ? 'Vegetarian' : 'Non-vegetarian'}
-                      style={{
-                        width: 13,
-                        height: 13,
-                        borderRadius: 3,
-                        border: `2px solid ${item.isVeg ? '#15803d' : '#b91c1c'}`,
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        flexShrink: 0,
-                      }}
+                <div className="hero-actions-row">
+                  {activeHeroItem ? (
+                    <button
+                      type="button"
+                      className="hero-inline-cta"
+                      disabled={isHeroItemOut}
+                      onClick={() => updateQty(activeHeroItem, 1)}
                     >
-                      <span
-                        style={{
-                          width: 6,
-                          height: 6,
-                          borderRadius: 99,
-                          background: item.isVeg ? '#15803d' : '#b91c1c',
-                        }}
-                      />
-                    </span>
-                    <h2 className="menu-title">{item.name}</h2>
-                    {isOut && <Badge tone="SOLD_OUT">{t('soldOut')}</Badge>}
-                    {!isOut && item.isLowStock && item.remainingStock !== null && (
-                      <Badge tone="PREPARING">Only {item.remainingStock} left</Badge>
-                    )}
-                  </div>
-                  {item.description && <p className="menu-desc">{item.description}</p>}
-                  <div className="menu-price">{formatRupees(item.pricePaise)}</div>
-                </div>
-
-                <div>
-                  {isOut ? (
-                    <Button variant="outline" size="sm" disabled>
-                      {t('unavailable')}
-                    </Button>
-                  ) : qty === 0 ? (
-                    <Button size="sm" onClick={() => updateQty(item, 1)}>
-                      {t('add')}
-                    </Button>
+                      {isHeroItemOut
+                        ? t('soldOut')
+                        : `+ Add to tray — ${formatRupees(activeHeroItem.pricePaise)}`}
+                    </button>
                   ) : (
-                    <div className="qty-control">
-                      <button
-                        type="button"
-                        className="qty-btn"
-                        aria-label={`Decrease ${item.name} quantity`}
-                        onClick={() => updateQty(item, -1)}
-                      >
-                        −
-                      </button>
-                      <strong>{qty}</strong>
-                      <button
-                        type="button"
-                        className="qty-btn"
-                        aria-label={`Increase ${item.name} quantity`}
-                        onClick={() => updateQty(item, 1)}
-                      >
-                        +
-                      </button>
-                    </div>
+                    <button
+                      type="button"
+                      className="hero-inline-cta"
+                      onClick={() => scrollToSection('daily-menu')}
+                    >
+                      Explore full menu
+                    </button>
+                  )}
+
+                  {activeHeroItem && (
+                    <button
+                      type="button"
+                      className="hero-inline-link"
+                      onClick={() => setDetailItem(activeHeroItem)}
+                    >
+                      Explore dish ↗
+                    </button>
                   )}
                 </div>
               </div>
-            );
-          })}
-        </div>
-      )}
+            </div>
 
+            {/* Right Editorial Info Rail */}
+            <aside className="hero-rail" aria-label="Dish story and live kitchen status">
+              <div className="hero-rail-tabs" role="tablist" aria-label="Dish details">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={railTab === 'overview'}
+                  className={`hero-rail-tab ${railTab === 'overview' ? 'active' : ''}`}
+                  onClick={() => setRailTab('overview')}
+                >
+                  Overview
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={railTab === 'ingredients'}
+                  className={`hero-rail-tab ${railTab === 'ingredients' ? 'active' : ''}`}
+                  onClick={() => setRailTab('ingredients')}
+                >
+                  Ingredients
+                </button>
+              </div>
+
+              <div className="hero-rail-badge-row">
+                <span
+                  className="hero-index-pill"
+                  style={{ backgroundColor: activeSlide.badgeBg }}
+                >
+                  {activeSlide.indexLabel}
+                </span>
+                <div>
+                  <div className="hero-rail-kicker">{activeSlide.badgeTag}</div>
+                  <div style={{ fontSize: '0.78rem', color: 'var(--muted)' }}>
+                    {activeSlide.prepNote}
+                  </div>
+                </div>
+              </div>
+
+              <h2 className="hero-rail-heading">{activeSlide.editorialHeading}</h2>
+              <p className="hero-rail-copy">
+                {railTab === 'overview' ? activeSlide.overviewText : activeSlide.ingredientsText}
+              </p>
+
+              <div className="hero-rail-meta">
+                <span>
+                  {waitEstimate
+                    ? `Kitchen: ~${waitEstimate.estimatedWaitMinutes} min · ${waitEstimate.activeOrders} active`
+                    : `${canteenName} · Fresh counter`}
+                </span>
+                {student ? (
+                  <button
+                    type="button"
+                    className="hero-inline-link"
+                    onClick={onStudentLogout}
+                    style={{ fontSize: '0.78rem' }}
+                  >
+                    Hi {student.name.split(' ')[0]} · {t('signOut')}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="hero-inline-link"
+                    onClick={() => setOtpOpen(true)}
+                    style={{ fontSize: '0.78rem' }}
+                  >
+                    {t('studentSignIn')}
+                  </button>
+                )}
+              </div>
+            </aside>
+          </div>
+        </div>
+
+        {/* Bottom Thumbnail Selector Dock + Scroll Cue */}
+        <div className="editorial-container hero-dock">
+          <div className="hero-thumbs-row" role="tablist" aria-label="Select featured dish">
+            {HERO_EDITORIAL_SLIDES.map((slide, idx) => {
+              const matched = findMenuMatch(slide.matchName);
+              const thumbSrc = matched
+                ? resolveDishPhoto(matched.name, matched.category, matched.imageUrl)
+                : slide.image;
+              const isActive = idx === activeHeroIdx;
+              return (
+                <button
+                  key={slide.indexLabel}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  className={`hero-thumb-btn ${isActive ? 'active' : ''}`}
+                  onClick={() => {
+                    setActiveHeroIdx(idx);
+                    setAutoCycle(false);
+                  }}
+                >
+                  <span className="hero-thumb-circle">
+                    <img src={thumbSrc} alt="" loading="eager" decoding="async" />
+                  </span>
+                  <span className="hero-thumb-label">{slide.shortLabel}</span>
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              className="hero-cycle-btn"
+              aria-label={autoCycle ? 'Pause dish rotation' : 'Play dish rotation'}
+              title={autoCycle ? 'Pause rotation' : 'Resume rotation'}
+              onClick={() => setAutoCycle((c) => !c)}
+            >
+              {autoCycle ? '⏸' : '▶'}
+            </button>
+          </div>
+
+          <div className="hero-bottom-bar">
+            <button
+              type="button"
+              className="hero-inline-link"
+              onClick={() => scrollToSection('daily-menu')}
+              style={{ borderBottom: 'none', padding: 0 }}
+            >
+              Our menu ↓
+            </button>
+            <span>Fresh campus plates · Instant UPI &amp; token coupons</span>
+            <button
+              type="button"
+              className="hero-inline-link"
+              onClick={() => scrollToSection('showcase-favorites')}
+              aria-label="Scroll to favourites"
+              style={{ borderBottom: 'none', padding: 0 }}
+            >
+              ↓
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* ====================================================================
+          SECTION 2: "Find your new favourite." SHOWCASE (Alternating Cream)
+          ==================================================================== */}
+      <section
+        id="showcase-favorites"
+        className="editorial-showcase"
+        aria-label="Signature favourites"
+      >
+        <div className="editorial-container">
+          <div className="editorial-meta-bar">
+            <span>From our kitchen, with love</span>
+            <span>01 — 04</span>
+          </div>
+
+          <div className="editorial-split-head">
+            <h2 className="editorial-h2">
+              Find your
+              <span className="editorial-serif-italic">new favourite.</span>
+            </h2>
+            <p className="editorial-intro-copy">
+              Our campus favourites. A little taste of home. Four plates worth slowing down for between classes.
+            </p>
+          </div>
+
+          <div className="showcase-grid">
+            {HERO_EDITORIAL_SLIDES.map((slide) => {
+              const matched = findMenuMatch(slide.matchName);
+              const imgSrc = matched
+                ? resolveDishPhoto(matched.name, matched.category, matched.imageUrl)
+                : slide.image;
+              const isOut = matched
+                ? !matched.isAvailable ||
+                  (matched.remainingStock !== null && matched.remainingStock <= 0)
+                : false;
+
+              return (
+                <article key={slide.indexLabel} className="showcase-item">
+                  <button
+                    type="button"
+                    className="showcase-plate-link"
+                    aria-label={`Inspect ${matched?.name ?? slide.shortLabel}`}
+                    onClick={() => {
+                      if (matched) {
+                        setDetailItem(matched);
+                      } else {
+                        scrollToSection('daily-menu');
+                      }
+                    }}
+                  >
+                    <img src={imgSrc} alt={matched?.name ?? slide.shortLabel} loading="lazy" decoding="async" />
+                  </button>
+
+                  <div className="showcase-caption">
+                    <span className="showcase-index">{slide.indexLabel} —</span>
+                    <div className="showcase-title-row">
+                      <h3 className="showcase-dish-name">{matched?.name ?? slide.shortLabel}</h3>
+                      {matched && (
+                        <strong style={{ fontSize: '0.92rem' }}>
+                          {formatRupees(matched.pricePaise)}
+                        </strong>
+                      )}
+                    </div>
+                    <div className="showcase-actions">
+                      <button
+                        type="button"
+                        className="hero-inline-link"
+                        style={{ fontSize: '0.8rem' }}
+                        onClick={() => {
+                          if (matched) setDetailItem(matched);
+                        }}
+                      >
+                        Discover the dish ↗
+                      </button>
+                      {matched && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={isOut}
+                          onClick={() => updateQty(matched, 1)}
+                        >
+                          {isOut ? t('soldOut') : t('add')}
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+
+      {/* ====================================================================
+          SECTION 3: FULL INTERACTIVE COUNTER MENU (Preserved Ordering Engine)
+          ==================================================================== */}
+      <section id="daily-menu" className="editorial-menu-section" aria-label="Full canteen menu">
+        <div className="editorial-container">
+          <div className="editorial-meta-bar">
+            <span>{canteenName} · Live Counter</span>
+            <span>{menu.length} Dishes</span>
+          </div>
+
+          <div className="menu-section-head">
+            <div>
+              <h2 className="editorial-h2" style={{ fontSize: 'clamp(1.75rem, 3.2vw, 2.5rem)' }}>
+                {t('orderHeadline')}
+              </h2>
+              <p className="muted" style={{ margin: '6px 0 0' }}>
+                {waitEstimate
+                  ? `Est. prep time: ~${waitEstimate.estimatedWaitMinutes} min · ${waitEstimate.activeOrders} active in kitchen`
+                  : 'Pay via UPI and receive your instant token & counter coupons.'}
+              </p>
+            </div>
+
+            <div className="row" style={{ gap: 8 }}>
+              {pastOrders.length > 0 && (
+                <Button variant="outline" size="sm" onClick={() => handleReorder(pastOrders[0])}>
+                  {t('reorderLast')} (#{pastOrders[0].tokenNo ?? '—'})
+                </Button>
+              )}
+              <button
+                type="button"
+                className="icon-circle-btn"
+                aria-label={favoritesOnly ? 'Show all dishes' : 'Show favorite dishes'}
+                aria-pressed={favoritesOnly}
+                onClick={() => setFavoritesOnly((f) => !f)}
+                style={
+                  favoritesOnly
+                    ? { background: 'var(--red)', borderColor: 'var(--red)', color: '#ffffff' }
+                    : undefined
+                }
+              >
+                {favoritesOnly ? '♥' : '♡'}
+              </button>
+            </div>
+          </div>
+
+          <div className="menu-controls-bar">
+            <div className="search-row">
+              <div className="search-wrap">
+                <span className="search-icon" aria-hidden="true">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                    <circle cx="11" cy="11" r="8" />
+                    <path d="m21 21-4.3-4.3" />
+                  </svg>
+                </span>
+                <input
+                  className="search-input"
+                  aria-label="Search menu items"
+                  placeholder={t('searchPlaceholder')}
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                />
+              </div>
+              <button
+                type="button"
+                className={`filter-icon-btn ${vegOnly ? 'veg-active' : ''}`}
+                aria-label={vegOnly ? 'Showing Veg only — click to show all' : 'Filter Veg only'}
+                aria-pressed={vegOnly}
+                title={vegOnly ? 'Veg Only Active' : 'Filter Veg Only'}
+                onClick={() => setVegOnly((v) => !v)}
+              >
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                  <line x1="4" y1="21" x2="4" y2="14" />
+                  <line x1="4" y1="10" x2="4" y2="3" />
+                  <line x1="12" y1="21" x2="12" y2="12" />
+                  <line x1="12" y1="8" x2="12" y2="3" />
+                  <line x1="20" y1="21" x2="20" y2="16" />
+                  <line x1="20" y1="12" x2="20" y2="3" />
+                  <line x1="1" y1="14" x2="7" y2="14" />
+                  <line x1="9" y1="8" x2="15" y2="8" />
+                  <line x1="17" y1="16" x2="23" y2="16" />
+                </svg>
+              </button>
+            </div>
+
+            <div className="row" style={{ gap: 10 }}>
+              <div className="chips" role="tablist" aria-label="Menu categories">
+                {categories.map((cat) => (
+                  <button
+                    key={cat}
+                    role="tab"
+                    aria-selected={selectedCategory === cat}
+                    className={`chip ${selectedCategory === cat ? 'active' : ''}`}
+                    onClick={() => setSelectedCategory(cat)}
+                  >
+                    {cat === 'All' ? t('allCategories') : cat}
+                  </button>
+                ))}
+              </div>
+              {vegOnly && <Badge tone="READY">Veg Only</Badge>}
+            </div>
+          </div>
+
+          {menuFromCache && (
+            <div
+              role="status"
+              aria-live="polite"
+              style={{
+                background: '#FEF3C7',
+                color: '#92400E',
+                border: '1px solid #F59E0B',
+                borderRadius: 14,
+                padding: '10px 14px',
+                fontWeight: 600,
+                marginBottom: 16,
+              }}
+            >
+              ⚠️ {t('menuOutdatedNotice')}
+            </div>
+          )}
+
+          {error && <Toast type="error" message={error} onDismiss={() => setError(null)} />}
+          {loading && <Skeleton count={4} height={160} />}
+
+          {!loading && filteredMenu.length === 0 ? (
+            <EmptyState
+              icon="🔍"
+              title="No matching dishes"
+              description="Try clearing your search or choosing another category."
+              action={
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setSearch('');
+                    setSelectedCategory('All');
+                    setVegOnly(false);
+                    setFavoritesOnly(false);
+                  }}
+                >
+                  Show Full Menu
+                </Button>
+              }
+            />
+          ) : (
+            <div className="grid-2">
+              {filteredMenu.map((item) => {
+                const qty = cart[item.id] ?? 0;
+                const isOut =
+                  !item.isAvailable || (item.remainingStock !== null && item.remainingStock <= 0);
+                const isFav = Boolean(favorites[item.id]);
+                return (
+                  <div key={item.id} className={`menu-card dish-card ${isOut ? 'sold-out' : ''}`}>
+                    <div
+                      className="dish-media-wrap"
+                      onClick={() => setDetailItem(item)}
+                      role="button"
+                      tabIndex={0}
+                      aria-label={`View details for ${item.name}`}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          setDetailItem(item);
+                        }
+                      }}
+                    >
+                      <FoodThumb
+                        name={item.name}
+                        category={item.category}
+                        imageUrl={item.imageUrl}
+                      />
+                      <span
+                        className="dish-veg-badge"
+                        role="img"
+                        aria-label={item.isVeg ? 'Vegetarian' : 'Non-vegetarian'}
+                      >
+                        <span
+                          style={{
+                            width: 12,
+                            height: 12,
+                            borderRadius: 3,
+                            border: `2px solid ${item.isVeg ? '#16a34a' : '#ef231a'}`,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                          }}
+                        >
+                          <span
+                            style={{
+                              width: 6,
+                              height: 6,
+                              borderRadius: 99,
+                              background: item.isVeg ? '#16a34a' : '#ef231a',
+                            }}
+                          />
+                        </span>
+                      </span>
+                      <button
+                        type="button"
+                        className={`dish-fav-btn ${isFav ? 'active' : ''}`}
+                        aria-label={
+                          isFav
+                            ? `Remove ${item.name} from favorites`
+                            : `Save ${item.name} to favorites`
+                        }
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleFavorite(item.id);
+                        }}
+                      >
+                        {isFav ? '♥' : '♡'}
+                      </button>
+                    </div>
+
+                    <div>
+                      <div className="row" style={{ gap: 6, alignItems: 'flex-start' }}>
+                        <h3
+                          className="menu-title"
+                          style={{ cursor: 'pointer' }}
+                          onClick={() => setDetailItem(item)}
+                        >
+                          {item.name}
+                        </h3>
+                        {isOut && <Badge tone="SOLD_OUT">{t('soldOut')}</Badge>}
+                        {!isOut && item.isLowStock && item.remainingStock !== null && (
+                          <Badge tone="PREPARING">Only {item.remainingStock} left</Badge>
+                        )}
+                      </div>
+                      {item.description && <p className="menu-desc">{item.description}</p>}
+                    </div>
+
+                    <div className="dish-footer">
+                      <span className="price-pill">{formatRupees(item.pricePaise)}</span>
+
+                      {isOut ? (
+                        <Button variant="outline" size="sm" disabled>
+                          {t('unavailable')}
+                        </Button>
+                      ) : qty === 0 ? (
+                        <Button size="sm" onClick={() => updateQty(item, 1)}>
+                          {t('add')}
+                        </Button>
+                      ) : (
+                        <div className="qty-control">
+                          <button
+                            type="button"
+                            className="qty-btn"
+                            aria-label={`Decrease ${item.name} quantity`}
+                            onClick={() => updateQty(item, -1)}
+                          >
+                            −
+                          </button>
+                          <strong>{qty}</strong>
+                          <button
+                            type="button"
+                            className="qty-btn qty-btn-plus"
+                            aria-label={`Increase ${item.name} quantity`}
+                            onClick={() => updateQty(item, 1)}
+                          >
+                            +
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* ====================================================================
+          SECTION 4: CLOSING BRAND PHILOSOPHY & MINIMAL FOOTER
+          ==================================================================== */}
+      <section className="editorial-philosophy" aria-label="Our culinary philosophy">
+        <div className="philosophy-inner">
+          <div className="hero-eyebrow" style={{ marginBottom: 14 }}>
+            The {canteenName} Philosophy
+          </div>
+          <h2 className="editorial-h2">
+            A good day starts
+            <span className="editorial-serif-italic">with a great plate.</span>
+          </h2>
+          <p className="philosophy-copy">
+            Food brings the campus to the same table. Honest spices, fresh batches off the tawa, and an effortless token counter built for zero rush.
+          </p>
+          <button
+            type="button"
+            className="hero-inline-cta"
+            onClick={() => scrollToSection('daily-menu')}
+          >
+            Meet your next favourite ↗
+          </button>
+        </div>
+
+        <footer className="editorial-footer">
+          <strong style={{ letterSpacing: '0.06em', textTransform: 'uppercase' }}>
+            {canteenName}
+          </strong>
+          <span>Fresh campus kitchen · UPI, pickup slots &amp; live tokens</span>
+          <button
+            type="button"
+            className="hero-inline-link"
+            style={{ borderBottom: 'none', padding: 0, fontSize: '0.8rem' }}
+            onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+          >
+            Back to top ↑
+          </button>
+        </footer>
+      </section>
+
+      {/* ====================================================================
+          STICKY FLOATING CART PILL BAR & PRESERVED MODALS
+          ==================================================================== */}
       {cartSummary.count > 0 && (
         <div className="sticky-cart-bar">
           <div>
@@ -488,6 +997,121 @@ export function StudentOrderPage({
           </Button>
         </div>
       )}
+
+      <Modal
+        open={Boolean(detailItem)}
+        title={detailItem?.name ?? 'Dish Details'}
+        onClose={() => setDetailItem(null)}
+      >
+        {detailItem && (
+          <div className="stack">
+            <div className="dish-media-wrap" style={{ height: 210, cursor: 'default' }}>
+              <FoodThumb
+                name={detailItem.name}
+                category={detailItem.category}
+                imageUrl={detailItem.imageUrl}
+              />
+            </div>
+
+            <div className="vendor-banner">
+              <div>
+                <div style={{ fontWeight: 700, fontSize: '0.95rem' }}>{canteenName}</div>
+                <div className="muted" style={{ fontSize: '0.8rem' }}>
+                  {detailItem.category} • Fresh Canteen Kitchen
+                </div>
+              </div>
+              <Button
+                size="sm"
+                onClick={() => {
+                  setSelectedCategory(detailItem.category);
+                  setDetailItem(null);
+                  scrollToSection('daily-menu');
+                }}
+              >
+                View
+              </Button>
+            </div>
+
+            <div className="detail-stat-grid">
+              <div className="detail-stat-tile active">
+                <span>🔥</span>
+                <strong>Freshly Made</strong>
+              </div>
+              <div className="detail-stat-tile">
+                <span>⏱</span>
+                <strong>~{waitEstimate?.estimatedWaitMinutes ?? 5} min</strong>
+              </div>
+              <div className="detail-stat-tile">
+                <span>{detailItem.isVeg ? '🌿' : '🍗'}</span>
+                <strong>{detailItem.isVeg ? 'Pure Veg' : 'Non-Veg'}</strong>
+              </div>
+              <div className="detail-stat-tile">
+                <span>♥</span>
+                <strong>
+                  {detailItem.remainingStock !== null
+                    ? `${detailItem.remainingStock} left`
+                    : 'In Stock'}
+                </strong>
+              </div>
+            </div>
+
+            <div>
+              <h4 style={{ margin: '0 0 4px', fontSize: '0.95rem' }}>Description</h4>
+              <p className="muted" style={{ margin: 0, lineHeight: 1.5 }}>
+                {detailItem.description ||
+                  `Freshly prepared ${detailItem.name} from ${canteenName}'s ${detailItem.category} counter.`}
+              </p>
+            </div>
+
+            <div className="row" style={{ marginTop: 6 }}>
+              <div className="qty-control">
+                <button
+                  type="button"
+                  className="qty-btn"
+                  aria-label={`Decrease ${detailItem.name} quantity`}
+                  onClick={() => updateQty(detailItem, -1)}
+                  disabled={(cart[detailItem.id] ?? 0) === 0}
+                >
+                  −
+                </button>
+                <strong style={{ minWidth: 24, textAlign: 'center' }}>
+                  {String(cart[detailItem.id] ?? 0).padStart(2, '0')}
+                </strong>
+                <button
+                  type="button"
+                  className="qty-btn qty-btn-plus"
+                  aria-label={`Increase ${detailItem.name} quantity`}
+                  onClick={() => updateQty(detailItem, 1)}
+                  disabled={
+                    !detailItem.isAvailable ||
+                    (detailItem.remainingStock !== null && detailItem.remainingStock <= 0)
+                  }
+                >
+                  +
+                </button>
+              </div>
+
+              <Button
+                style={{ flex: 1 }}
+                disabled={
+                  !detailItem.isAvailable ||
+                  (detailItem.remainingStock !== null && detailItem.remainingStock <= 0)
+                }
+                onClick={() => {
+                  if ((cart[detailItem.id] ?? 0) === 0) {
+                    updateQty(detailItem, 1);
+                  }
+                  setDetailItem(null);
+                }}
+              >
+                {(cart[detailItem.id] ?? 0) > 0
+                  ? `Done • ${formatRupees(detailItem.pricePaise * (cart[detailItem.id] ?? 1))}`
+                  : `Add to cart • ${formatRupees(detailItem.pricePaise)}`}
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
 
       <Modal open={otpOpen} title={t('studentSignIn')} onClose={() => setOtpOpen(false)}>
         {otpError && <Toast type="error" message={otpError} />}

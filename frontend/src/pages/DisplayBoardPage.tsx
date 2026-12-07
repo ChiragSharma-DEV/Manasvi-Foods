@@ -1,11 +1,32 @@
-import { useEffect, useState } from 'react';
+import { useGSAP } from '@gsap/react';
+import gsap from 'gsap';
+import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { DisplayBoardData } from '../types';
+
+gsap.registerPlugin(useGSAP);
+
+const KITCHEN_PHOTOS = [
+  { src: '/images/menu/masala-dosa.png', alt: 'Masala Dosa served with sambar and chutney' },
+  { src: '/images/menu/idli-vada.png', alt: 'Idli Vada combo on banana leaf' },
+  { src: '/images/menu/samosa-plate.png', alt: 'Crispy samosa plate with chutneys' },
+  { src: '/images/menu/veg-cheese-sandwich.png', alt: 'Grilled veg cheese sandwich' },
+  { src: '/images/menu/paneer-tikka-roll.png', alt: 'Paneer tikka kathi roll' },
+  { src: '/images/menu/veg-fried-rice-manchurian.png', alt: 'Veg fried rice with manchurian' },
+  { src: '/images/menu/chole-bhature.png', alt: 'Chole Bhature served on a steel plate' },
+  { src: '/images/menu/masala-chai.png', alt: 'Hot kulhad masala chai' },
+  { src: '/images/menu/cold-coffee.png', alt: 'Chilled chocolate cold coffee' },
+  { src: '/images/menu/fresh-lime-soda.png', alt: 'Sparkling fresh lime soda' },
+];
 
 export function DisplayBoardPage({ onExit }: { onExit?: () => void }) {
   const [data, setData] = useState<DisplayBoardData | null>(null);
   const [connected, setConnected] = useState(true);
   const [nowText, setNowText] = useState(() => new Date().toLocaleTimeString());
+
+  const boardRef = useRef<HTMLDivElement | null>(null);
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const marqueeTweenRef = useRef<gsap.core.Tween | null>(null);
 
   useEffect(() => {
     const clock = setInterval(() => setNowText(new Date().toLocaleTimeString()), 1000);
@@ -57,139 +78,158 @@ export function DisplayBoardPage({ onExit }: { onExit?: () => void }) {
     };
   }, []);
 
+  const { contextSafe } = useGSAP(
+    () => {
+      const mm = gsap.matchMedia();
+
+      mm.add('(prefers-reduced-motion: no-preference)', () => {
+        gsap.from('.tv-board-header, .tv-panel, .tv-slideshow-section', {
+          opacity: 0,
+          y: 14,
+          duration: 0.55,
+          stagger: 0.08,
+          ease: 'power3.out',
+          clearProps: 'transform,opacity',
+        });
+
+        if (trackRef.current) {
+          marqueeTweenRef.current = gsap.to(trackRef.current, {
+            xPercent: -50,
+            duration: 32,
+            ease: 'none',
+            repeat: -1,
+          });
+        }
+      });
+
+      return () => {
+        marqueeTweenRef.current = null;
+      };
+    },
+    { scope: boardRef }
+  );
+
+  const handleTrackMouseEnter = contextSafe(() => {
+    const tween = marqueeTweenRef.current;
+    if (tween) {
+      gsap.to(tween, { timeScale: 0.25, duration: 0.4, ease: 'power2.out' });
+    }
+  });
+
+  const handleTrackMouseLeave = contextSafe(() => {
+    const tween = marqueeTweenRef.current;
+    if (tween) {
+      gsap.to(tween, { timeScale: 1, duration: 0.4, ease: 'power2.out' });
+    }
+  });
+
+  const preparing = data?.nowPreparing ?? [];
+  const ready = data?.readyForCollection ?? [];
+
   return (
-    <div
-      style={{
-        minHeight: '100vh',
-        background: '#0f172a',
-        color: '#f8fafc',
-        padding: '24px 32px',
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 24,
-      }}
-    >
-      <header
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          borderBottom: '2px solid #334155',
-          paddingBottom: 16,
-          flexWrap: 'wrap',
-          gap: 12,
-        }}
-      >
-        <div>
-          <div style={{ fontSize: '2.2rem', fontWeight: 900, letterSpacing: '-0.02em', color: '#fbbf24' }}>
-            {data?.canteenName ?? 'Manasvi Foods'} — Live Token Board
-          </div>
-          <div style={{ fontSize: '1.1rem', color: '#94a3b8' }}>
-            {data?.tokenDate ?? ''} • Est. Wait: ~{data?.estimatedWaitMinutes ?? 4} min
-          </div>
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
-          <span
-            style={{
-              padding: '6px 14px',
-              borderRadius: 999,
-              fontWeight: 800,
-              background: connected ? '#14532d' : '#7f1d1d',
-              color: connected ? '#86efac' : '#fecaca',
-            }}
-          >
-            {connected ? '● LIVE' : '● RECONNECTING…'}
-          </span>
-          <span style={{ fontSize: '1.5rem', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>
-            {nowText}
-          </span>
-          {onExit && (
-            <button className="btn btn-outline btn-sm" onClick={onExit}>
-              Exit TV View
-            </button>
-          )}
-        </div>
-      </header>
-
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))',
-          gap: 28,
-          flex: 1,
-        }}
-      >
-        <section
-          style={{
-            background: '#1e293b',
-            borderRadius: 20,
-            padding: 24,
-            border: '2px solid #f59e0b',
-          }}
-        >
-          <h2 style={{ margin: '0 0 20px', fontSize: '2rem', color: '#fbbf24', textTransform: 'uppercase' }}>
-            Now Preparing ({data?.nowPreparing.length ?? 0})
-          </h2>
-          {!data || data.nowPreparing.length === 0 ? (
-            <div style={{ fontSize: '1.5rem', color: '#94a3b8' }}>No orders currently preparing</div>
-          ) : (
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: 16 }}>
-              {data.nowPreparing.map((t) => (
-                <div
-                  key={t.tokenNo}
-                  style={{
-                    background: '#334155',
-                    borderRadius: 16,
-                    padding: '18px 12px',
-                    textAlign: 'center',
-                  }}
-                >
-                  <div style={{ fontSize: '3.6rem', fontWeight: 900, lineHeight: 1, color: '#fef3c7' }}>
-                    #{t.tokenNo}
-                  </div>
-                  <div style={{ fontSize: '1.05rem', color: '#cbd5e1', marginTop: 6 }}>{t.studentName}</div>
-                </div>
-              ))}
+    <div ref={boardRef} className="tv-board-shell">
+      <div className="tv-wrap">
+        <header className="tv-board-header">
+          <div className="tv-board-brand">
+            <img
+              src="/logo.png"
+              alt={`${data?.canteenName ?? 'Manasvi Foods'} logo`}
+              width={52}
+              height={52}
+              className="tv-board-logo"
+            />
+            <div>
+              <h1 className="tv-board-title">
+                {data?.canteenName ?? 'Manasvi Foods'} — Token Board
+              </h1>
+              <p className="tv-board-meta">
+                {data?.tokenDate || 'Today'} · Est. wait ~{data?.estimatedWaitMinutes ?? 4} min
+              </p>
             </div>
-          )}
-        </section>
+          </div>
+
+          <div className="tv-board-controls">
+            <span className={`tv-status-pill ${connected ? 'is-live' : 'is-offline'}`}>
+              {connected ? 'Live' : 'Reconnecting'}
+            </span>
+            <span className="tv-clock" aria-label="Current time">
+              {nowText}
+            </span>
+            {onExit && (
+              <button type="button" className="tv-exit-btn" onClick={onExit}>
+                Exit TV view
+              </button>
+            )}
+          </div>
+        </header>
+
+        <main className="tv-board-grid">
+          <section className="tv-panel tv-panel-preparing" aria-label="Now Preparing">
+            <div className="tv-panel-head">
+              <h2 className="tv-panel-title">Now Preparing</h2>
+              <span className="tv-count-pill">{preparing.length}</span>
+            </div>
+
+            {preparing.length === 0 ? (
+              <p className="tv-empty">No orders in the kitchen right now.</p>
+            ) : (
+              <div className="tv-token-grid">
+                {preparing.map((t, idx) => (
+                  <div
+                    key={t.tokenNo}
+                    className="tv-token-card tv-token-preparing"
+                    style={{ animationDelay: `${Math.min(idx * 35, 210)}ms` }}
+                  >
+                    <div className="tv-token-num">#{t.tokenNo}</div>
+                    <div className="tv-token-name">{t.studentName}</div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section className="tv-panel tv-panel-ready" aria-label="Ready for Collection">
+            <div className="tv-panel-head">
+              <h2 className="tv-panel-title">Ready for Collection</h2>
+              <span className="tv-count-pill is-ready">{ready.length}</span>
+            </div>
+
+            {ready.length === 0 ? (
+              <p className="tv-empty is-ready">Orders ready for pickup appear here.</p>
+            ) : (
+              <div className="tv-token-grid tv-token-grid-ready">
+                {ready.map((t, idx) => (
+                  <div
+                    key={t.tokenNo}
+                    className="tv-token-card tv-token-ready"
+                    style={{ animationDelay: `${Math.min(idx * 35, 210)}ms` }}
+                  >
+                    <div className="tv-token-num">#{t.tokenNo}</div>
+                    <div className="tv-token-name">{t.studentName}</div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        </main>
 
         <section
-          style={{
-            background: '#052e16',
-            borderRadius: 20,
-            padding: 24,
-            border: '3px solid #22c55e',
-          }}
+          className="tv-slideshow-section"
+          aria-label="Fresh from the kitchen"
+          onMouseEnter={handleTrackMouseEnter}
+          onMouseLeave={handleTrackMouseLeave}
         >
-          <h2 style={{ margin: '0 0 20px', fontSize: '2rem', color: '#4ade80', textTransform: 'uppercase' }}>
-            Ready for Collection ({data?.readyForCollection.length ?? 0})
-          </h2>
-          {!data || data.readyForCollection.length === 0 ? (
-            <div style={{ fontSize: '1.5rem', color: '#86efac' }}>Tokens ready for pickup will appear here</div>
-          ) : (
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(170px, 1fr))', gap: 18 }}>
-              {data.readyForCollection.map((t) => (
-                <div
-                  key={t.tokenNo}
-                  style={{
-                    background: '#16a34a',
-                    borderRadius: 16,
-                    padding: '22px 12px',
-                    textAlign: 'center',
-                    boxShadow: '0 10px 30px rgba(34, 197, 94, 0.35)',
-                  }}
-                >
-                  <div style={{ fontSize: '4.4rem', fontWeight: 900, lineHeight: 1, color: '#ffffff' }}>
-                    #{t.tokenNo}
-                  </div>
-                  <div style={{ fontSize: '1.15rem', fontWeight: 700, color: '#ecfdf5', marginTop: 8 }}>
-                    {t.studentName}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
+          <div ref={trackRef} className="tv-slideshow-track">
+            {[...KITCHEN_PHOTOS, ...KITCHEN_PHOTOS].map((photo, index) => (
+              <div
+                key={`${photo.src}-${index}`}
+                className="tv-slideshow-tile"
+                aria-hidden={index >= KITCHEN_PHOTOS.length}
+              >
+                <img src={photo.src} alt={index < KITCHEN_PHOTOS.length ? photo.alt : ''} loading="eager" />
+              </div>
+            ))}
+          </div>
         </section>
       </div>
     </div>

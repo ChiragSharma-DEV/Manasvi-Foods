@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { api } from './api';
 import { ManasviLogo } from './components/ManasviLogo';
 import { Button, Skeleton, Toast } from './components/ui';
@@ -40,6 +40,45 @@ export function App() {
   const [isOnline, setIsOnline] = useState(() => navigator.onLine);
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [darkMode, setDarkMode] = useState(() => localStorage.getItem('mf_theme') === 'dark');
+  const [showIntro, setShowIntro] = useState<boolean>(() => {
+    if (window.location.pathname === '/display') return false;
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return false;
+    try {
+      return !sessionStorage.getItem('mf_intro_played');
+    } catch {
+      return false;
+    }
+  });
+  const [introFading, setIntroFading] = useState(false);
+  const introVideoRef = useRef<HTMLVideoElement | null>(null);
+
+  const dismissIntro = () => {
+    try {
+      sessionStorage.setItem('mf_intro_played', '1');
+    } catch {
+      // ignore storage errors
+    }
+    setIntroFading(true);
+    window.setTimeout(() => setShowIntro(false), 300);
+  };
+
+  useEffect(() => {
+    if (!showIntro) return;
+    const video = introVideoRef.current;
+    if (!video) return;
+    video.playbackRate = 1.75;
+    try {
+      sessionStorage.setItem('mf_intro_played', '1');
+    } catch {
+      // ignore storage errors
+    }
+    const playPromise = video.play();
+    if (playPromise && typeof playPromise.catch === 'function') {
+      playPromise.catch(() => {
+        dismissIntro();
+      });
+    }
+  }, [showIntro]);
 
   const [activeOrderId, setActiveOrderId] = useState<string | null>(() =>
     localStorage.getItem('canteen_last_order_id')
@@ -92,8 +131,9 @@ export function App() {
       .then((h) => {
         setCanteenName(h.canteenName);
         setAllowMockPayment(Boolean(h.allowMockPayment));
-        if (h.tenant?.brandColor && h.tenant.brandColor.toUpperCase() !== '#D97706') {
-          document.documentElement.style.setProperty('--primary', h.tenant.brandColor);
+        const brandHex = h.tenant?.brandColor?.toUpperCase();
+        if (brandHex && brandHex !== '#D97706' && brandHex !== '#B45309') {
+          document.documentElement.style.setProperty('--primary', h.tenant!.brandColor!);
         }
         if (h.tenant?.logoUrl) {
           setLogoUrl(h.tenant.logoUrl);
@@ -196,6 +236,35 @@ export function App() {
 
   return (
     <div className="app-shell">
+      {showIntro && (
+        <div
+          className={`landing-intro-overlay ${introFading ? 'is-fading' : ''}`}
+          role="dialog"
+          aria-label="Welcome intro video"
+        >
+          <video
+            ref={introVideoRef}
+            className="landing-intro-video"
+            src="/videos/landing-intro.mp4"
+            autoPlay
+            muted
+            playsInline
+            preload="auto"
+            onLoadedMetadata={(e) => {
+              e.currentTarget.playbackRate = 1.75;
+            }}
+            onEnded={dismissIntro}
+            onError={dismissIntro}
+          />
+          <button
+            type="button"
+            className="landing-intro-skip"
+            onClick={dismissIntro}
+          >
+            Skip Intro →
+          </button>
+        </div>
+      )}
       <a className="skip-link" href="#main-content">
         Skip to content
       </a>
@@ -256,22 +325,31 @@ export function App() {
         </div>
       </header>
 
-      <main id="main-content" className="main-container stack">
-        {!isOnline && <Toast type="info" message={t('offlineBanner')} />}
+      <main
+        id="main-content"
+        className={tab === 'order' ? 'editorial-main' : 'main-container stack'}
+      >
+        {!isOnline && (
+          <div className={tab === 'order' ? 'editorial-container' : undefined} style={{ paddingTop: tab === 'order' ? 12 : 0 }}>
+            <Toast type="info" message={t('offlineBanner')} />
+          </div>
+        )}
 
         {installPrompt && (
-          <div className="card row" style={{ background: 'var(--primary-soft)', borderColor: 'var(--primary)' }}>
-            <strong>{t('installApp')}</strong>
-            <Button
-              size="sm"
-              onClick={async () => {
-                await installPrompt.prompt();
-                await installPrompt.userChoice;
-                setInstallPrompt(null);
-              }}
-            >
-              {t('installAction')}
-            </Button>
+          <div className={tab === 'order' ? 'editorial-container' : undefined} style={{ paddingTop: tab === 'order' ? 12 : 0 }}>
+            <div className="card row" style={{ background: 'var(--primary-soft)', borderColor: 'var(--primary)' }}>
+              <strong>{t('installApp')}</strong>
+              <Button
+                size="sm"
+                onClick={async () => {
+                  await installPrompt.prompt();
+                  await installPrompt.userChoice;
+                  setInstallPrompt(null);
+                }}
+              >
+                {t('installAction')}
+              </Button>
+            </div>
           </div>
         )}
 

@@ -17,6 +17,7 @@ const SAMPLE_MENU = [
     isVeg: true,
     dailyStockLimit: null as number | null,
     lowStockThreshold: 5,
+    imageUrl: '/images/menu/masala-dosa.png',
   },
   {
     name: 'Idli Vada Combo',
@@ -27,6 +28,7 @@ const SAMPLE_MENU = [
     isVeg: true,
     dailyStockLimit: null as number | null,
     lowStockThreshold: 5,
+    imageUrl: '/images/menu/idli-vada.png',
   },
   {
     name: 'Samosa Plate (2 pcs)',
@@ -37,6 +39,7 @@ const SAMPLE_MENU = [
     isVeg: true,
     dailyStockLimit: 80,
     lowStockThreshold: 10,
+    imageUrl: '/images/menu/samosa-plate.png',
   },
   {
     name: 'Veg Cheese Sandwich',
@@ -47,6 +50,7 @@ const SAMPLE_MENU = [
     isVeg: true,
     dailyStockLimit: 60,
     lowStockThreshold: 8,
+    imageUrl: '/images/menu/veg-cheese-sandwich.png',
   },
   {
     name: 'Paneer Tikka Roll',
@@ -57,16 +61,7 @@ const SAMPLE_MENU = [
     isVeg: true,
     dailyStockLimit: 40,
     lowStockThreshold: 5,
-  },
-  {
-    name: 'Egg Bhurji Roll',
-    description: 'Spiced scrambled egg wrapped in flaky hot paratha with mint mayo',
-    category: 'Rolls & Combos',
-    pricePaise: 7000,
-    isAvailable: true,
-    isVeg: false,
-    dailyStockLimit: 35,
-    lowStockThreshold: 5,
+    imageUrl: '/images/menu/paneer-tikka-roll.png',
   },
   {
     name: 'Veg Fried Rice + Manchurian',
@@ -77,6 +72,7 @@ const SAMPLE_MENU = [
     isVeg: true,
     dailyStockLimit: null as number | null,
     lowStockThreshold: 5,
+    imageUrl: '/images/menu/veg-fried-rice-manchurian.png',
   },
   {
     name: 'Chole Bhature',
@@ -87,6 +83,7 @@ const SAMPLE_MENU = [
     isVeg: true,
     dailyStockLimit: 50,
     lowStockThreshold: 6,
+    imageUrl: '/images/menu/chole-bhature.png',
   },
   {
     name: 'Masala Chai',
@@ -97,6 +94,7 @@ const SAMPLE_MENU = [
     isVeg: true,
     dailyStockLimit: null as number | null,
     lowStockThreshold: 10,
+    imageUrl: '/images/menu/masala-chai.png',
   },
   {
     name: 'Cold Coffee',
@@ -107,6 +105,7 @@ const SAMPLE_MENU = [
     isVeg: true,
     dailyStockLimit: 50,
     lowStockThreshold: 5,
+    imageUrl: '/images/menu/cold-coffee.png',
   },
   {
     name: 'Fresh Lime Soda',
@@ -117,6 +116,7 @@ const SAMPLE_MENU = [
     isVeg: true,
     dailyStockLimit: null as number | null,
     lowStockThreshold: 5,
+    imageUrl: '/images/menu/fresh-lime-soda.png',
   },
 ];
 
@@ -232,7 +232,7 @@ export async function seedDatabase(db: DbClient): Promise<{ usersCreated: number
           item.dailyStockLimit,
           item.dailyStockLimit,
           item.lowStockThreshold,
-          '',
+          item.imageUrl ?? '',
           now,
           now,
         ]
