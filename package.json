@@ -1,0 +1,31 @@
+{
+  "name": "manasvi-foods",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Manasvi Foods — Multi-tenant Canteen Ordering, Token & Thermal Coupon SaaS",
+  "workspaces": [
+    "backend",
+    "print-agent",
+    "frontend"
+  ],
+  "scripts": {
+    "dev:backend": "npm --workspace=backend run dev",
+    "dev:print-agent": "npm --workspace=print-agent run dev",
+    "dev:frontend": "npm --workspace=frontend run dev",
+    "build": "npm --workspace=backend run build && npm --workspace=print-agent run build && npm --workspace=frontend run build",
+    "lint": "eslint .",
+    "format:check": "prettier --check \"**/*.{ts,tsx,css,json,md}\"",
+    "migrate": "npm --workspace=backend run migrate",
+    "seed": "npm --workspace=backend run seed",
+    "test": "npm --workspace=backend run test",
+    "test:e2e": "playwright test -c e2e/playwright.config.ts"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.65.2",
+    "eslint": "^10.16.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "prettier": "^3.10.2",
+    "typescript-eslint": "^8.74.0"
+  }
+}

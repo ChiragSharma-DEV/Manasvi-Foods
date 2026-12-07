@@ -1,0 +1,16 @@
+node_modules
+dist
+build
+*.db
+*.db-wal
+*.db-shm
+.env
+.env.local
+.env.*.local
+backups
+data
+print-output
+coverage
+playwright-report
+test-results
+.DS_Store

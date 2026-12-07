@@ -1,0 +1,8 @@
+dist
+node_modules
+print-output
+data
+backups
+package-lock.json
+playwright-report
+test-results

@@ -1,0 +1,81 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: manasvi-foods-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: canteen
+      POSTGRES_PASSWORD: canteen_secret
+      POSTGRES_DB: canteen_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U canteen -d canteen_db"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: manasvi-foods-backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PORT: 4000
+      NODE_ENV: production
+      DB_CLIENT: postgres
+      DATABASE_URL: postgresql://canteen:canteen_secret@postgres:5432/canteen_db
+      CANTEEN_NAME: ${CANTEEN_NAME:-Manasvi Foods}
+      CORS_ORIGIN: http://localhost:5173
+      JWT_SECRET: ${JWT_SECRET:-change-me-in-production-jwt-secret}
+      QR_HMAC_SECRET: ${QR_HMAC_SECRET:-change-me-in-production-qr-secret}
+      PAYMENT_PROVIDER: ${PAYMENT_PROVIDER:-mock}
+      OTP_PROVIDER: ${OTP_PROVIDER:-mock}
+      NOTIFICATION_PROVIDER: ${NOTIFICATION_PROVIDER:-mock}
+      RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:-}
+      RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-}
+      RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET:-}
+    ports:
+      - "4000:4000"
+
+  print-agent:
+    build:
+      context: ./print-agent
+      dockerfile: Dockerfile
+    container_name: manasvi-foods-print-agent
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      backend:
+        condition: service_started
+    environment:
+      DB_CLIENT: postgres
+      DATABASE_URL: postgresql://canteen:canteen_secret@postgres:5432/canteen_db
+      PRINTER_DRIVER: ${PRINTER_DRIVER:-mock}
+      PRINTER_PAPER_WIDTH: ${PRINTER_PAPER_WIDTH:-80}
+      PRINTER_HOST: ${PRINTER_HOST:-192.168.1.200}
+      PRINTER_PORT: ${PRINTER_PORT:-9100}
+      PRINT_OUTPUT_DIR: /app/print-output
+    volumes:
+      - ./print-output:/app/print-output
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: manasvi-foods-frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "5173:80"
+
+volumes:
+  postgres_data:

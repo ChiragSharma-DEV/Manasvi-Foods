@@ -1,0 +1,102 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { expect, Page, test } from '@playwright/test';
+
+const SCREENSHOT_DIR = path.resolve(process.cwd(), 'e2e/screenshots');
+
+async function placeStudentOrder(page: Page, studentName: string, dishName = 'Masala Dosa'): Promise<string> {
+  await page.goto('/');
+  await expect(page.getByText('Manasvi Foods')).toBeVisible();
+  await expect(page.getByText(dishName)).toBeVisible();
+
+  const card = page.locator('.menu-card', { hasText: dishName });
+  await card.getByRole('button', { name: /\+ Add/i }).click();
+  await page.getByRole('button', { name: /View Cart & Pay/i }).click();
+
+  await page.getByPlaceholder('e.g. Aarav Sharma').fill(studentName);
+  await page.getByRole('button', { name: /Proceed to Pay/i }).click();
+  await page.getByRole('button', { name: /Simulate UPI Payment Success/i }).click();
+
+  await expect(page.getByText('STUDENT COPY (COLLECT COUPON)')).toBeVisible();
+  const tokenLabel = (await page.locator('.token-number').innerText()).trim();
+  expect(tokenLabel).toMatch(/^#\d+$/);
+  return tokenLabel;
+}
+
+async function loginAsStaff(page: Page): Promise<void> {
+  await page.getByRole('button', { name: 'Staff Counter' }).click();
+  const dashboard = page.getByText('Counter Dashboard');
+  if (await dashboard.isVisible()) return;
+  await page.getByPlaceholder('staff, manager, or admin').fill('staff');
+  await page.locator('input[type="password"]').fill('canteen-staff-123');
+  await page.getByRole('button', { name: 'Sign In' }).click();
+  await expect(dashboard).toBeVisible();
+}
+
+test.describe('Manasvi Foods Browser E2E', () => {
+  test.beforeAll(() => {
+    fs.mkdirSync(SCREENSHOT_DIR, { recursive: true });
+  });
+
+  test('student order: browse menu, checkout, mock payment, and receive token QR', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.getByText('Manasvi Foods')).toBeVisible();
+    await expect(page.getByText('Masala Dosa')).toBeVisible();
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, '01-student-menu.png'), fullPage: true });
+
+    const tokenLabel = await placeStudentOrder(page, 'Aarav Mehta', 'Masala Dosa');
+    expect(tokenLabel).toMatch(/^#\d+$/);
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, '02-student-token-qr.png'), fullPage: true });
+  });
+
+  test('display board: shows active tokens live under Now Preparing', async ({ page }) => {
+    const tokenLabel = await placeStudentOrder(page, 'Display Student', 'Masala Dosa');
+
+    await page.getByRole('button', { name: 'TV Board' }).click();
+    await expect(page.getByText('Now Preparing')).toBeVisible();
+    await expect(page.getByText(tokenLabel).first()).toBeVisible();
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, '03-tv-display-board.png'), fullPage: true });
+  });
+
+  test('staff kanban: authenticates and transitions order PAID -> PREPARING -> READY -> COLLECTED', async ({
+    page,
+  }) => {
+    const tokenLabel = await placeStudentOrder(page, 'Kanban Student', 'Masala Dosa');
+
+    await loginAsStaff(page);
+    const tokenCard = page.locator('.kanban-col .card', { hasText: `Token ${tokenLabel}` });
+    await expect(tokenCard).toBeVisible();
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, '04-staff-kanban.png'), fullPage: true });
+
+    await tokenCard.getByRole('button', { name: 'Start Preparing' }).click();
+    const prepCol = page.locator('.kanban-col', { hasText: 'PREPARING' });
+    await expect(prepCol.getByText(`Token ${tokenLabel}`)).toBeVisible();
+
+    await prepCol.locator('.card', { hasText: `Token ${tokenLabel}` }).getByRole('button', { name: 'Mark READY' }).click();
+    const readyCol = page.locator('.kanban-col', { hasText: 'READY FOR PICKUP' });
+    await expect(readyCol.getByText(`Token ${tokenLabel}`)).toBeVisible();
+
+    await readyCol.locator('.card', { hasText: `Token ${tokenLabel}` }).getByRole('button', { name: 'Mark COLLECTED' }).click();
+    await expect(page.getByText(new RegExp(`Token ${tokenLabel} marked COLLECTED`, 'i'))).toBeVisible();
+  });
+
+  test('cash order: staff records counter cash payment and issues token', async ({ page }) => {
+    await page.goto('/');
+    await loginAsStaff(page);
+
+    await page.getByRole('button', { name: /Cash Order/i }).click();
+    await page.getByPlaceholder('Walk-in Student').fill('Counter Walkin');
+    const chaiCashRow = page.locator('form .row', { hasText: 'Masala Chai' });
+    await chaiCashRow.getByRole('button', { name: '+' }).click();
+    await page.getByRole('button', { name: /Mark Paid \(Cash\)/i }).click();
+    await expect(page.getByText(/Last Cash Order: Token #\d+/i)).toBeVisible();
+  });
+
+  test('cancel/refund: student cancels PAID order and receives refund confirmation', async ({ page }) => {
+    await placeStudentOrder(page, 'Cancel Tester', 'Samosa Plate');
+
+    await page.getByRole('button', { name: /Cancel & Refund/i }).click();
+    await expect(page.getByText(/Order Cancelled/i)).toBeVisible();
+    await expect(page.getByText(/Refund of/i)).toBeVisible();
+  });
+});
