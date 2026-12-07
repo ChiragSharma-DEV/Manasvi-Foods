@@ -8,7 +8,7 @@ build
 .env.local
 .env.*.local
 backups
-data
+/data
 print-output
 coverage
 playwright-report
