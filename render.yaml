@@ -18,7 +18,7 @@ services:
     healthCheckPath: /api/health
     envVars:
       - key: NODE_ENV
-        value: staging
+        value: development
       - key: DB_CLIENT
         value: postgres
       - key: DATABASE_URL
