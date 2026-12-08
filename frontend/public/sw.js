@@ -1,5 +1,5 @@
-const CACHE_NAME = 'manasvi-foods-v3';
-const MENU_CACHE = 'manasvi-foods-menu-v3';
+const CACHE_NAME = 'manasvi-foods-v4';
+const MENU_CACHE = 'manasvi-foods-menu-v4';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -34,8 +34,10 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET') return;
+  if (request.headers.has('range')) return;
 
   const url = new URL(request.url);
+  if (url.pathname.startsWith('/videos/')) return;
   if (url.pathname === '/api/menu' || url.pathname === '/api/slots' || url.pathname === '/api/health') {
     // Stale-while-revalidate for menu & slots so offline shell still renders cached menu
     event.respondWith(
@@ -76,7 +78,7 @@ self.addEventListener('fetch', (event) => {
     caches.match(request).then((cached) => {
       const fetchPromise = fetch(request)
         .then((res) => {
-          if (res.ok && url.origin === self.location.origin) {
+          if (res.status === 200 && url.origin === self.location.origin) {
             const copy = res.clone();
             caches.open(CACHE_NAME).then((c) => c.put(request, copy));
           }
