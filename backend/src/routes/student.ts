@@ -2,11 +2,13 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { env } from '../config/env.js';
 import { DEFAULT_TENANT_ID } from '../db/migrations/001_saas_multitenant.js';
+import { CSRF_COOKIE_NAME, verifyCsrfIfCookieAuth } from '../middleware/auth.js';
 import { AppError } from '../middleware/error.js';
 import { createAuthRateLimiter } from '../middleware/rateLimit.js';
 import { TenantScopedRequest } from '../middleware/tenant.js';
 import { OrderService } from '../services/orderService.js';
 import { StudentService, verifyStudentToken } from '../services/studentService.js';
+import { generateOpaqueToken } from '../utils/crypto.js';
 
 export const STUDENT_COOKIE_NAME = 'mf_student_token';
 
@@ -20,15 +22,23 @@ const VerifyOtpSchema = z.object({
   name: z.string().trim().min(1).max(80).optional(),
 });
 
-export function extractStudentFromRequest(req: import('express').Request) {
+export function extractStudentFromRequest(
+  req: import('express').Request,
+  requireCsrfOnCookie = false
+) {
   const authHeader = req.headers.authorization;
   let token: string | undefined;
+  let fromCookie = false;
   if (authHeader && authHeader.startsWith('Bearer ')) {
     token = authHeader.slice('Bearer '.length).trim();
   } else if (req.cookies?.[STUDENT_COOKIE_NAME]) {
     token = String(req.cookies[STUDENT_COOKIE_NAME]);
+    fromCookie = true;
   }
   if (!token) return null;
+  if (fromCookie && requireCsrfOnCookie) {
+    verifyCsrfIfCookieAuth(req);
+  }
   try {
     return verifyStudentToken(token);
   } catch {
@@ -68,6 +78,15 @@ export function createStudentRouter(
         path: '/api',
         maxAge: 30 * 24 * 60 * 60 * 1000,
       });
+      if (!req.cookies?.[CSRF_COOKIE_NAME]) {
+        res.cookie(CSRF_COOKIE_NAME, generateOpaqueToken(24), {
+          httpOnly: false,
+          sameSite: 'lax',
+          secure: isProd,
+          path: '/',
+          maxAge: 30 * 24 * 60 * 60 * 1000,
+        });
+      }
       res.json(result);
     } catch (err) {
       next(err);
@@ -100,7 +119,10 @@ export function createStudentRouter(
     }
   });
 
-  router.post('/logout', (_req, res) => {
+  router.post('/logout', (req, res) => {
+    if (req.cookies?.[STUDENT_COOKIE_NAME]) {
+      verifyCsrfIfCookieAuth(req);
+    }
     res.clearCookie(STUDENT_COOKIE_NAME, { sameSite: 'lax', secure: isProd, path: '/api' });
     res.json({ status: 'ok' });
   });

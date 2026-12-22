@@ -1,10 +1,11 @@
 import { pathToFileURL } from 'node:url';
 import { printEnv } from './config.js';
-import { createPrintQueueStore, PrintQueueStore } from './db.js';
+import { PrintQueueStore } from './db.js';
 import { MockPrinterDriver } from './drivers/mockDriver.js';
 import { NetworkEscPosDriver } from './drivers/networkDriver.js';
 import { PrinterDriver } from './drivers/printerDriver.js';
 import { CouponPrintPayload } from './escpos.js';
+import { HttpPrintQueueStore } from './httpStore.js';
 
 export class PrintWorker {
   private running = false;
@@ -75,13 +76,20 @@ export class PrintWorker {
       if (!this.running) return;
       try {
         const key = this.options.apiKey ?? printEnv.PRINT_AGENT_KEY;
-        if (key && this.store.recordHeartbeat) {
-          const tid = await this.store.recordHeartbeat(key).catch(() => null);
-          if (tid && !this.resolvedTenantId) {
+        if (this.store.recordHeartbeat) {
+          const tid = key ? await this.store.recordHeartbeat(key).catch(() => null) : null;
+          if (!tid) {
+            this.resolvedTenantId = undefined;
+            if (!this.options.quiet) {
+              console.warn('[PrintWorker] Heartbeat unauthorized or failed; skipping job poll.');
+            }
+          } else {
             this.resolvedTenantId = tid;
+            await this.drainAvailable(20);
           }
+        } else {
+          await this.drainAvailable(20);
         }
-        await this.drainAvailable(20);
       } catch (err) {
         if (!this.options.quiet) {
           console.error('[PrintWorker] Poll error:', err);
@@ -120,12 +128,15 @@ export function createConfiguredDriver(): PrinterDriver {
 }
 
 async function runCli(): Promise<void> {
-  const store = await createPrintQueueStore();
+  if (!printEnv.PRINT_AGENT_KEY) {
+    throw new Error('PRINT_AGENT_KEY is required');
+  }
+  const store = new HttpPrintQueueStore(printEnv.BACKEND_URL, printEnv.PRINT_AGENT_KEY);
   const driver = createConfiguredDriver();
-  const worker = new PrintWorker(store, driver);
+  const worker = new PrintWorker(store, driver, { apiKey: printEnv.PRINT_AGENT_KEY });
 
   console.log(
-    `[PrintAgent] Started | DB=${store.dialect} | Driver=${driver.driverName} | Output=${printEnv.PRINT_OUTPUT_DIR}`
+    `[PrintAgent] Started | Mode=HTTP (${printEnv.BACKEND_URL}) | Driver=${driver.driverName} | Output=${printEnv.PRINT_OUTPUT_DIR}`
   );
   await worker.start();
 

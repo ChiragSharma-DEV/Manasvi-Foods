@@ -1,5 +1,4 @@
 import crypto from 'node:crypto';
-import { env } from '../config/env.js';
 import { DbClient, DbExecutor } from '../db/client.js';
 import { DEFAULT_TENANT_ID } from '../db/migrations/001_saas_multitenant.js';
 import { ensureTodayPickupSlots } from '../db/seed.js';
@@ -10,309 +9,40 @@ import { generateQrCode } from '../utils/crypto.js';
 import { realtimeBus } from '../utils/events.js';
 import { AuditService } from './auditService.js';
 import { getCanteenDateString, nowIso } from '../utils/time.js';
+import { OrderReportingService } from './orderReportingService.js';
+import { PrintQueueService } from './printQueueService.js';
+import {
+  buildPrintPayloadJson,
+  CouponDto,
+  CouponRow,
+  fetchTenantOrderConfig,
+  mapCoupon,
+  mapOrderItem,
+  mapPrintJob,
+  mapSlot,
+  OrderDto,
+  OrderItemDto,
+  OrderItemRow,
+  OrderRow,
+  OrderStatus,
+  PaymentRow,
+  PickupSlotDto,
+  PickupSlotRow,
+  PrintJobDto,
+  PrintJobRow,
+  RefundStatus,
+} from './orderTypes.js';
 
-function sanitizeThermalText(text: string | undefined | null, fallback = ''): string {
-  const cleaned = String(text ?? '')
-    .normalize('NFKD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^\u0020-\u007e]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  return cleaned || fallback;
-}
-
-export type OrderStatus =
-  | 'PENDING_PAYMENT'
-  | 'PAID'
-  | 'PREPARING'
-  | 'READY'
-  | 'COLLECTED'
-  | 'CANCELLED';
-
-export type RefundStatus = 'NONE' | 'PENDING' | 'REFUNDED' | 'FAILED';
-
-export interface OrderItemDto {
-  id: string;
-  menuItemId: string;
-  itemName: string;
-  unitPricePaise: number;
-  quantity: number;
-  lineTotalPaise: number;
-}
-
-export interface CouponDto {
-  id: string;
-  orderId: string;
-  type: 'ORDER' | 'COLLECT';
-  tokenDate: string;
-  tokenNo: number;
-  qrCode: string;
-  printedAt: string | null;
-  invalidatedAt: string | null;
-  createdAt: string;
-}
-
-export interface PrintJobDto {
-  id: string;
-  tenantId: string;
-  orderId: string;
-  couponId: string;
-  couponType: 'ORDER' | 'COLLECT';
-  status: 'PENDING' | 'PRINTING' | 'DONE' | 'FAILED';
-  attempts: number;
-  maxAttempts: number;
-  nextRetryAt: string;
-  lastError: string | null;
-  printedAt: string | null;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface PickupSlotDto {
-  id: string;
-  slotDate: string;
-  label: string;
-  startTime: string;
-  endTime: string;
-  maxOrders: number;
-  bookedCount: number;
-  remainingCapacity: number;
-  isActive: boolean;
-}
-
-export interface OrderDto {
-  id: string;
-  tenantId: string;
-  studentId: string | null;
-  studentName: string;
-  studentPhone: string | null;
-  status: OrderStatus;
-  subtotalPaise: number;
-  taxPaise: number;
-  cgstPaise: number;
-  sgstPaise: number;
-  gstRateBps: number;
-  totalPaise: number;
-  tokenDate: string | null;
-  tokenNo: number | null;
-  pickupSlotId: string | null;
-  pickupSlotLabel: string | null;
-  estimatedReadyAt: string | null;
-  readyAt: string | null;
-  cancelledAt: string | null;
-  cancelReason: string | null;
-  refundStatus: RefundStatus;
-  refundAmountPaise: number;
-  gatewayRefundId: string | null;
-  createdAt: string;
-  updatedAt: string;
-  paidAt: string | null;
-  collectedAt: string | null;
-  items: OrderItemDto[];
-  coupons: CouponDto[];
-  printJobs?: PrintJobDto[];
-  payment?: {
-    provider: string;
-    gatewayOrderId: string;
-    gatewayPaymentId: string | null;
-    status: string;
-    keyId?: string;
-  };
-}
-
-interface OrderRow {
-  id: string;
-  tenant_id: string;
-  student_id: string | null;
-  student_name: string;
-  student_phone: string | null;
-  status: OrderStatus;
-  subtotal_paise: number;
-  tax_paise: number;
-  cgst_paise: number;
-  sgst_paise: number;
-  gst_rate_bps: number;
-  total_paise: number;
-  token_date: string | null;
-  token_no: number | null;
-  pickup_slot_id: string | null;
-  pickup_slot_label: string | null;
-  estimated_ready_at: string | null;
-  ready_at: string | null;
-  cancelled_at: string | null;
-  cancel_reason: string | null;
-  refund_status: RefundStatus;
-  refund_amount_paise: number;
-  gateway_refund_id: string | null;
-  created_at: string;
-  updated_at: string;
-  paid_at: string | null;
-  collected_at: string | null;
-}
-
-interface OrderItemRow {
-  id: string;
-  order_id: string;
-  menu_item_id: string;
-  item_name: string;
-  unit_price_paise: number;
-  quantity: number;
-  line_total_paise: number;
-}
-
-interface CouponRow {
-  id: string;
-  order_id: string;
-  type: 'ORDER' | 'COLLECT';
-  token_date: string;
-  token_no: number;
-  qr_code: string;
-  printed_at: string | null;
-  invalidated_at: string | null;
-  created_at: string;
-}
-
-interface PrintJobRow {
-  id: string;
-  tenant_id: string;
-  order_id: string;
-  coupon_id: string;
-  coupon_type: 'ORDER' | 'COLLECT';
-  status: 'PENDING' | 'PRINTING' | 'DONE' | 'FAILED';
-  attempts: number;
-  max_attempts: number;
-  next_retry_at: string;
-  last_error: string | null;
-  printed_at: string | null;
-  created_at: string;
-  updated_at: string;
-}
-
-interface PaymentRow {
-  id: string;
-  order_id: string;
-  provider: string;
-  gateway_order_id: string;
-  gateway_payment_id: string | null;
-  amount_paise: number;
-  status: string;
-}
-
-interface PickupSlotRow {
-  id: string;
-  slot_date: string;
-  label: string;
-  start_time: string;
-  end_time: string;
-  max_orders: number;
-  booked_count: number;
-  is_active: boolean | number;
-}
-
-function mapOrderItem(r: OrderItemRow): OrderItemDto {
-  return {
-    id: r.id,
-    menuItemId: r.menu_item_id,
-    itemName: r.item_name,
-    unitPricePaise: Number(r.unit_price_paise),
-    quantity: Number(r.quantity),
-    lineTotalPaise: Number(r.line_total_paise),
-  };
-}
-
-function mapCoupon(r: CouponRow): CouponDto {
-  return {
-    id: r.id,
-    orderId: r.order_id,
-    type: r.type,
-    tokenDate: r.token_date,
-    tokenNo: Number(r.token_no),
-    qrCode: r.qr_code,
-    printedAt: r.printed_at ? String(r.printed_at) : null,
-    invalidatedAt: r.invalidated_at ? String(r.invalidated_at) : null,
-    createdAt: String(r.created_at),
-  };
-}
-
-function mapPrintJob(r: PrintJobRow): PrintJobDto {
-  return {
-    id: r.id,
-    tenantId: r.tenant_id,
-    orderId: r.order_id,
-    couponId: r.coupon_id,
-    couponType: r.coupon_type,
-    status: r.status,
-    attempts: Number(r.attempts),
-    maxAttempts: Number(r.max_attempts),
-    nextRetryAt: String(r.next_retry_at),
-    lastError: r.last_error,
-    printedAt: r.printed_at ? String(r.printed_at) : null,
-    createdAt: String(r.created_at),
-    updatedAt: String(r.updated_at),
-  };
-}
-
-function mapSlot(r: PickupSlotRow): PickupSlotDto {
-  const max = Number(r.max_orders);
-  const booked = Number(r.booked_count);
-  return {
-    id: r.id,
-    slotDate: r.slot_date,
-    label: r.label,
-    startTime: r.start_time,
-    endTime: r.end_time,
-    maxOrders: max,
-    bookedCount: booked,
-    remainingCapacity: Math.max(0, max - booked),
-    isActive: Boolean(r.is_active),
-  };
-}
-
-export function buildPrintPayloadJson(params: {
-  canteenName?: string;
-  gstNumber?: string;
-  orderId: string;
-  couponType: 'ORDER' | 'COLLECT';
-  tokenDate: string;
-  tokenNo: number;
-  qrCode: string;
-  studentName: string;
-  pickupSlotLabel?: string | null;
-  items: OrderItemDto[];
-  subtotalPaise?: number;
-  cgstPaise?: number;
-  sgstPaise?: number;
-  taxPaise?: number;
-  gstRateBps?: number;
-  totalPaise: number;
-  paidAt: string;
-}): string {
-  return JSON.stringify({
-    canteenName: sanitizeThermalText(params.canteenName ?? env.CANTEEN_NAME, 'MANASVI FOODS'),
-    gstNumber: params.gstNumber ? sanitizeThermalText(params.gstNumber) : '',
-    couponType: params.couponType,
-    copyLabel: params.couponType === 'ORDER' ? 'KITCHEN COPY' : 'STUDENT COPY',
-    orderId: params.orderId,
-    tokenDate: sanitizeThermalText(params.tokenDate, '1970-01-01'),
-    tokenNo: params.tokenNo,
-    qrCode: sanitizeThermalText(params.qrCode, params.orderId),
-    studentName: sanitizeThermalText(params.studentName, 'Guest'),
-    pickupSlotLabel: params.pickupSlotLabel ? sanitizeThermalText(params.pickupSlotLabel) : null,
-    items: params.items.map((i, idx) => ({
-      name: sanitizeThermalText(i.itemName, `Menu Item ${idx + 1}`),
-      quantity: i.quantity,
-      unitPricePaise: i.unitPricePaise,
-      lineTotalPaise: i.lineTotalPaise,
-    })),
-    subtotalPaise: params.subtotalPaise ?? params.totalPaise,
-    cgstPaise: params.cgstPaise ?? 0,
-    sgstPaise: params.sgstPaise ?? 0,
-    taxPaise: params.taxPaise ?? 0,
-    gstRateBps: params.gstRateBps ?? 0,
-    totalPaise: params.totalPaise,
-    orderTime: params.paidAt,
-  });
-}
+export { buildPrintPayloadJson };
+export type {
+  CouponDto,
+  OrderDto,
+  OrderItemDto,
+  OrderStatus,
+  PickupSlotDto,
+  PrintJobDto,
+  RefundStatus,
+};
 
 async function allocateNextDailyToken(
   tx: DbExecutor,
@@ -347,37 +77,30 @@ async function allocateNextDailyToken(
 }
 
 export class OrderService {
+  private readonly reportingService: OrderReportingService;
+  private readonly printQueueService: PrintQueueService;
+
   constructor(
     private readonly db: DbClient,
     private readonly paymentAdapter: PaymentAdapter,
     private readonly notificationAdapter?: NotificationAdapter,
     private readonly auditService?: AuditService,
     private readonly nowFn: () => Date = () => new Date()
-  ) {}
+  ) {
+    this.reportingService = new OrderReportingService(db, nowFn);
+    this.printQueueService = new PrintQueueService(db);
+  }
 
   private currentIso(): string {
     return this.nowFn().toISOString();
   }
 
-  private async getTenantConfig(
-    txOrDb: DbExecutor,
-    tenantId: string
-  ): Promise<{ name: string; timezone: string; gstNumber: string; gstRateBps: number; avgPrepMinutes: number }> {
-    const res = await txOrDb.query<{
-      name: string;
-      timezone: string | null;
-      gst_number: string;
-      gst_rate_bps: number;
-      avg_prep_minutes: number;
-    }>('SELECT name, timezone, gst_number, gst_rate_bps, avg_prep_minutes FROM tenants WHERE id = $1', [tenantId]);
-    const row = res.rows[0];
-    return {
-      name: row?.name ?? env.CANTEEN_NAME,
-      timezone: row?.timezone || env.CANTEEN_TIMEZONE || 'Asia/Kolkata',
-      gstNumber: row?.gst_number ?? '',
-      gstRateBps: Number(row?.gst_rate_bps ?? 0),
-      avgPrepMinutes: Number(row?.avg_prep_minutes ?? 4),
-    };
+  private async getTenantConfig(txOrDb: DbExecutor, tenantId: string) {
+    return fetchTenantOrderConfig(txOrDb, tenantId);
+  }
+
+  private calculateWaitMinutes(activeOrders: number, avgPrepMinutes: number): number {
+    return Math.min(60, Math.max(avgPrepMinutes, Math.ceil((activeOrders + 1) * (avgPrepMinutes * 0.65))));
   }
 
   private async computeEstimatedReadyAtInTx(
@@ -392,7 +115,7 @@ export class OrderService {
       [tenantId, tokenDate]
     );
     const activeOrders = Number(activeRes.rows[0]?.cnt ?? 0);
-    const waitMinutes = Math.min(60, Math.max(avgMinutes, Math.ceil((activeOrders + 1) * (avgMinutes * 0.65))));
+    const waitMinutes = this.calculateWaitMinutes(activeOrders, avgMinutes);
     return new Date(this.nowFn().getTime() + waitMinutes * 60 * 1000).toISOString();
   }
 
@@ -408,10 +131,7 @@ export class OrderService {
     );
     const activeOrders = Number(activeRes.rows[0]?.cnt ?? 0);
     const avgPrepMinutes = tenantCfg.avgPrepMinutes;
-    const estimatedWaitMinutes = Math.min(
-      60,
-      Math.max(avgPrepMinutes, Math.ceil((activeOrders + 1) * (avgPrepMinutes * 0.65)))
-    );
+    const estimatedWaitMinutes = this.calculateWaitMinutes(activeOrders, avgPrepMinutes);
     return { activeOrders, avgPrepMinutes, estimatedWaitMinutes };
   }
 
@@ -823,7 +543,7 @@ export class OrderService {
       ]
     );
 
-    realtimeBus.publish({ type: 'menu.updated', timestamp: now });
+    realtimeBus.publish({ type: 'menu.updated', tenantId, timestamp: now });
 
     const order = await this.getOrderById(orderId, false, tenantId);
     if (order.payment && gatewayOrder.keyId) {
@@ -895,12 +615,13 @@ export class OrderService {
     const order = await this.getOrderById(orderId, true, tenantId);
     realtimeBus.publish({
       type: 'order.confirmed',
+      tenantId,
       orderId: order.id,
       status: order.status,
       tokenNo: order.tokenNo,
       timestamp: nowIso(),
     });
-    realtimeBus.publish({ type: 'menu.updated', timestamp: now });
+    realtimeBus.publish({ type: 'menu.updated', tenantId, timestamp: now });
     return order;
   }
 
@@ -958,7 +679,7 @@ export class OrderService {
       });
     }
     if (expiredIds.length > 0) {
-      realtimeBus.publish({ type: 'menu.updated', timestamp: this.currentIso() });
+      realtimeBus.publish({ type: 'menu.updated', tenantId, timestamp: this.currentIso() });
     }
     return expiredIds.length;
   }
@@ -1034,7 +755,11 @@ export class OrderService {
 
       // Case (a): Late payment arriving after order expired or was already cancelled -> auto-refund idempotently
       if (row.order_status === 'CANCELLED') {
-        if (row.refund_status === 'REFUNDED' || row.payment_status === 'REFUNDED') {
+        if (
+          row.refund_status === 'REFUNDED' ||
+          row.refund_status === 'PENDING' ||
+          row.payment_status === 'REFUNDED'
+        ) {
           return {
             tenantId: row.tenant_id,
             orderId: row.order_id,
@@ -1049,17 +774,31 @@ export class OrderService {
           };
         }
 
+        const lockRes = await tx.execute(
+          `UPDATE orders
+           SET refund_status = 'PENDING', refund_amount_paise = $1, updated_at = $2
+           WHERE id = $3 AND tenant_id = $4 AND refund_status IN ('NONE', 'FAILED')`,
+          [Number(row.amount_paise), now, row.order_id, row.tenant_id]
+        );
+        if (lockRes.rowCount === 0) {
+          return {
+            tenantId: row.tenant_id,
+            orderId: row.order_id,
+            alreadyConfirmed: true,
+            tokenNo: null as number | null,
+            autoRefund: null as null | {
+              reason: string;
+              auditAction: string;
+              gatewayPaymentId: string;
+              amountPaise: number;
+            },
+          };
+        }
         await tx.execute(
           `UPDATE payments
            SET status = 'CAPTURED', gateway_payment_id = $1, raw_payload = $2, updated_at = $3
            WHERE id = $4`,
           [input.gatewayPaymentId, input.rawPayload ?? null, now, row.payment_id]
-        );
-        await tx.execute(
-          `UPDATE orders
-           SET refund_status = 'PENDING', refund_amount_paise = $1, updated_at = $2
-           WHERE id = $3 AND tenant_id = $4`,
-          [Number(row.amount_paise), now, row.order_id, row.tenant_id]
         );
 
         return {
@@ -1154,13 +893,22 @@ export class OrderService {
         if (isReserved) {
           await this.releaseOrderInventoryInTx(tx, row.tenant_id, row.order_id, now);
         }
-        await tx.execute(
+        const soldOutLock = await tx.execute(
           `UPDATE orders
            SET status = 'CANCELLED', cancelled_at = $1, cancel_reason = $2,
                refund_status = 'PENDING', refund_amount_paise = $3, updated_at = $1
-           WHERE id = $4 AND tenant_id = $5`,
+           WHERE id = $4 AND tenant_id = $5 AND refund_status IN ('NONE', 'FAILED')`,
           [now, reason, Number(row.amount_paise), row.order_id, row.tenant_id]
         );
+        if (soldOutLock.rowCount === 0) {
+          return {
+            tenantId: row.tenant_id,
+            orderId: row.order_id,
+            alreadyConfirmed: true,
+            tokenNo: null as number | null,
+            autoRefund: null,
+          };
+        }
         await tx.execute(
           'UPDATE coupons SET invalidated_at = COALESCE(invalidated_at, $1) WHERE order_id = $2 AND tenant_id = $3',
           [now, row.order_id, row.tenant_id]
@@ -1267,12 +1015,13 @@ export class OrderService {
       const cancelledOrder = await this.getOrderById(result.orderId, false, result.tenantId);
       realtimeBus.publish({
         type: 'order.updated',
+        tenantId: result.tenantId,
         orderId: cancelledOrder.id,
         status: cancelledOrder.status,
         tokenNo: cancelledOrder.tokenNo,
         timestamp: refundNow,
       });
-      realtimeBus.publish({ type: 'menu.updated', timestamp: refundNow });
+      realtimeBus.publish({ type: 'menu.updated', tenantId: result.tenantId, timestamp: refundNow });
       return { order: cancelledOrder, alreadyConfirmed: false };
     }
 
@@ -1280,6 +1029,7 @@ export class OrderService {
     if (!result.alreadyConfirmed) {
       realtimeBus.publish({
         type: 'order.confirmed',
+        tenantId: result.tenantId,
         orderId: order.id,
         status: order.status,
         tokenNo: order.tokenNo,
@@ -1319,6 +1069,7 @@ export class OrderService {
     reason?: string;
     studentId?: string;
     studentPhone?: string;
+    hasOrderAccessToken?: boolean;
   }): Promise<{ order: OrderDto; alreadyCancelled: boolean }> {
     const tenantId = input.tenantId ?? DEFAULT_TENANT_ID;
     const reason =
@@ -1336,8 +1087,17 @@ export class OrderService {
       }
       const ord = ordRes.rows[0];
 
-      if (input.actorType === 'STUDENT' && input.studentId && ord.student_id && ord.student_id !== input.studentId) {
-        throw new AppError(403, 'FORBIDDEN', 'You can only cancel your own orders');
+      if (input.actorType === 'STUDENT') {
+        if (!input.studentId && !input.hasOrderAccessToken) {
+          throw new AppError(401, 'UNAUTHORIZED', 'Authentication or order access token required');
+        }
+        if (ord.student_id) {
+          if (ord.student_id !== input.studentId && !input.hasOrderAccessToken) {
+            throw new AppError(403, 'FORBIDDEN', 'You can only cancel your own orders');
+          }
+        } else if (!input.hasOrderAccessToken) {
+          throw new AppError(403, 'FORBIDDEN', 'Order access token required to cancel guest orders');
+        }
       }
 
       if (ord.status === 'CANCELLED') {
@@ -1375,13 +1135,22 @@ export class OrderService {
       const refundAmount = wasCaptured ? Number(payment.amount_paise) : 0;
       const cashRefundId = wasCaptured && isCash ? `cash_rfnd_${ord.id.slice(0, 12)}` : null;
 
-      await tx.execute(
+      const cancelLock = await tx.execute(
         `UPDATE orders
          SET status = 'CANCELLED', cancelled_at = $1, cancel_reason = $2,
              refund_status = $3, refund_amount_paise = $4, gateway_refund_id = $5, updated_at = $1
-         WHERE id = $6 AND tenant_id = $7`,
+         WHERE id = $6 AND tenant_id = $7 AND status <> 'CANCELLED'`,
         [now, reason, refundStatus, refundAmount, cashRefundId, ord.id, tenantId]
       );
+      if (cancelLock.rowCount === 0) {
+        return {
+          alreadyCancelled: true,
+          needsGatewayRefund: false,
+          provider: '',
+          gatewayPaymentId: '',
+          amountPaise: 0,
+        };
+      }
 
       if (wasCaptured && isCash) {
         await tx.execute(
@@ -1441,12 +1210,13 @@ export class OrderService {
     if (!txResult.alreadyCancelled) {
       realtimeBus.publish({
         type: 'order.updated',
+        tenantId,
         orderId: updated.id,
         status: updated.status,
         tokenNo: updated.tokenNo,
         timestamp: nowIso(),
       });
-      realtimeBus.publish({ type: 'menu.updated', timestamp: nowIso() });
+      realtimeBus.publish({ type: 'menu.updated', tenantId, timestamp: nowIso() });
     }
     return { order: updated, alreadyCancelled: txResult.alreadyCancelled };
   }
@@ -1550,22 +1320,28 @@ export class OrderService {
 
   async listStudentOrders(
     studentId: string,
-    phone: string,
+    _phone: string,
     tenantId = DEFAULT_TENANT_ID
   ): Promise<OrderDto[]> {
     const res = await this.db.query<OrderRow>(
       `SELECT * FROM orders
-       WHERE tenant_id = $1 AND (student_id = $2 OR student_phone = $3) AND status != 'PENDING_PAYMENT'
+       WHERE tenant_id = $1 AND student_id = $2 AND status != 'PENDING_PAYMENT'
        ORDER BY created_at DESC
        LIMIT 30`,
-      [tenantId, studentId, phone]
+      [tenantId, studentId]
     );
     if (res.rowCount === 0) return [];
     const orderIds = res.rows.map((o) => o.id);
-    const placeholders = orderIds.map((_, idx) => `$${idx + 1}`).join(', ');
+    const placeholders = orderIds.map((_, idx) => `$${idx + 2}`).join(', ');
     const [itemsRes, couponsRes] = await Promise.all([
-      this.db.query<OrderItemRow>(`SELECT * FROM order_items WHERE order_id IN (${placeholders})`, orderIds),
-      this.db.query<CouponRow>(`SELECT * FROM coupons WHERE order_id IN (${placeholders})`, orderIds),
+      this.db.query<OrderItemRow>(
+        `SELECT * FROM order_items WHERE tenant_id = $1 AND order_id IN (${placeholders})`,
+        [tenantId, ...orderIds]
+      ),
+      this.db.query<CouponRow>(
+        `SELECT * FROM coupons WHERE tenant_id = $1 AND order_id IN (${placeholders})`,
+        [tenantId, ...orderIds]
+      ),
     ]);
     const itemsByOrder = new Map<string, OrderItemDto[]>();
     for (const r of itemsRes.rows) {
@@ -1727,6 +1503,7 @@ export class OrderService {
     const updated = await this.getOrderById(orderId, false, tenantId);
     realtimeBus.publish({
       type: 'order.updated',
+      tenantId,
       orderId: updated.id,
       status: updated.status,
       tokenNo: updated.tokenNo,
@@ -1834,6 +1611,7 @@ export class OrderService {
     const collected = await this.getOrderById(targetOrderId, false, tenantId);
     realtimeBus.publish({
       type: 'order.updated',
+      tenantId,
       orderId: collected.id,
       status: collected.status,
       tokenNo: collected.tokenNo,
@@ -1877,370 +1655,33 @@ export class OrderService {
     tenantId = DEFAULT_TENANT_ID
   ): Promise<PrintJobDto[]> {
     const order = await this.getOrderById(orderId, false, tenantId);
-    if (!order.tokenNo || !order.tokenDate || !order.paidAt) {
-      throw new AppError(400, 'ORDER_NOT_PAID', 'Cannot print coupons for an unpaid order');
-    }
-    if (order.status === 'CANCELLED') {
-      throw new AppError(409, 'ORDER_CANCELLED', 'Cannot reprint coupons for a cancelled order');
-    }
-
-    const targets = couponType
-      ? order.coupons.filter((c) => c.type === couponType)
-      : order.coupons;
-
-    if (targets.length === 0) {
-      throw new AppError(404, 'COUPON_NOT_FOUND', 'No matching coupons found for this order');
-    }
-
-    const tenantCfg = await this.getTenantConfig(this.db, tenantId);
-    const now = nowIso();
-    const createdJobIds: string[] = [];
-
-    for (const coupon of targets) {
-      const jobId = crypto.randomUUID();
-      const payloadJson = buildPrintPayloadJson({
-        canteenName: tenantCfg.name,
-        gstNumber: tenantCfg.gstNumber,
-        orderId: order.id,
-        couponType: coupon.type,
-        tokenDate: coupon.tokenDate,
-        tokenNo: coupon.tokenNo,
-        qrCode: coupon.qrCode,
-        studentName: order.studentName,
-        pickupSlotLabel: order.pickupSlotLabel,
-        items: order.items,
-        subtotalPaise: order.subtotalPaise,
-        cgstPaise: order.cgstPaise,
-        sgstPaise: order.sgstPaise,
-        taxPaise: order.taxPaise,
-        gstRateBps: order.gstRateBps,
-        totalPaise: order.totalPaise,
-        paidAt: order.paidAt,
-      });
-
-      const nextRetryExpr = this.db.dialect === 'postgres' ? 'NOW()' : '$8';
-      await this.db.execute(
-        `INSERT INTO print_jobs (
-           id, tenant_id, order_id, coupon_id, coupon_type, idempotency_key, payload_json,
-           status, attempts, max_attempts, next_retry_at, created_at, updated_at
-         )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, 'PENDING', 0, 5, ${nextRetryExpr}, $8, $8)`,
-        [jobId, tenantId, order.id, coupon.id, coupon.type, `reprint:${crypto.randomUUID()}`, payloadJson, now]
-      );
-      createdJobIds.push(jobId);
-    }
-
-    const placeholders = createdJobIds.map((_, i) => `$${i + 1}`).join(', ');
-    const jobsRes = await this.db.query<PrintJobRow>(
-      `SELECT * FROM print_jobs WHERE id IN (${placeholders})`,
-      createdJobIds
-    );
-    realtimeBus.publish({ type: 'print_job.updated', orderId: order.id, timestamp: now });
-    return jobsRes.rows.map(mapPrintJob);
+    return this.printQueueService.reprintOrderCoupons(order, couponType, tenantId);
   }
 
   async listPrintJobs(
     status?: 'PENDING' | 'PRINTING' | 'DONE' | 'FAILED',
     tenantId = DEFAULT_TENANT_ID
   ): Promise<PrintJobDto[]> {
-    const sql = status
-      ? 'SELECT * FROM print_jobs WHERE tenant_id = $1 AND status = $2 ORDER BY created_at DESC LIMIT 100'
-      : 'SELECT * FROM print_jobs WHERE tenant_id = $1 ORDER BY created_at DESC LIMIT 100';
-    const res = status
-      ? await this.db.query<PrintJobRow>(sql, [tenantId, status])
-      : await this.db.query<PrintJobRow>(sql, [tenantId]);
-    return res.rows.map(mapPrintJob);
+    return this.printQueueService.listPrintJobs(status, tenantId);
   }
 
   async retryPrintJob(jobId: string, tenantId = DEFAULT_TENANT_ID): Promise<PrintJobDto> {
-    const now = nowIso();
-    const nextRetryExpr = this.db.dialect === 'postgres' ? 'NOW()' : '$1';
-    const res = await this.db.execute(
-      `UPDATE print_jobs
-       SET status = 'PENDING', attempts = 0, next_retry_at = ${nextRetryExpr}, last_error = NULL, updated_at = $1
-       WHERE id = $2 AND tenant_id = $3 AND status IN ('FAILED', 'PENDING')`,
-      [now, jobId, tenantId]
-    );
-    if (res.rowCount === 0) {
-      throw new AppError(404, 'PRINT_JOB_NOT_FOUND', 'Print job not found or not retryable');
-    }
-    const jobRes = await this.db.query<PrintJobRow>(
-      'SELECT * FROM print_jobs WHERE id = $1 AND tenant_id = $2',
-      [jobId, tenantId]
-    );
-    realtimeBus.publish({ type: 'print_job.updated', timestamp: now });
-    return mapPrintJob(jobRes.rows[0]);
+    return this.printQueueService.retryPrintJob(jobId, tenantId);
   }
 
-  async getDailySummary(date?: string, tenantId = DEFAULT_TENANT_ID): Promise<{
-    date: string;
-    totalOrders: number;
-    totalRevenuePaise: number;
-    taxCollectedPaise: number;
-    cancelledOrders: number;
-    refundedPaise: number;
-    countsByStatus: Record<string, number>;
-    topItems: Array<{ itemName: string; quantity: number; revenuePaise: number }>;
-    printStats: Record<string, number>;
-  }> {
-    const targetDate =
-      date ?? getCanteenDateString(this.nowFn(), (await this.getTenantConfig(this.db, tenantId)).timezone);
-    const ordersRes = await this.db.query<{
-      status: string;
-      total_paise: number;
-      tax_paise: number;
-      refund_amount_paise: number;
-    }>(
-      `SELECT status, total_paise, tax_paise, refund_amount_paise FROM orders
-       WHERE tenant_id = $1 AND token_date = $2 AND status IN ('PAID', 'PREPARING', 'READY', 'COLLECTED', 'CANCELLED')`,
-      [tenantId, targetDate]
-    );
-
-    const countsByStatus: Record<string, number> = {
-      PAID: 0,
-      PREPARING: 0,
-      READY: 0,
-      COLLECTED: 0,
-      CANCELLED: 0,
-    };
-    let totalOrders = 0;
-    let totalRevenuePaise = 0;
-    let taxCollectedPaise = 0;
-    let cancelledOrders = 0;
-    let refundedPaise = 0;
-
-    for (const row of ordersRes.rows) {
-      countsByStatus[row.status] = (countsByStatus[row.status] ?? 0) + 1;
-      if (row.status === 'CANCELLED') {
-        cancelledOrders++;
-        refundedPaise += Number(row.refund_amount_paise ?? 0);
-      } else {
-        totalOrders++;
-        totalRevenuePaise += Number(row.total_paise);
-        taxCollectedPaise += Number(row.tax_paise ?? 0);
-      }
-    }
-
-    const itemsRes = await this.db.query<{
-      item_name: string;
-      qty: string | number;
-      rev: string | number;
-    }>(
-      `SELECT oi.item_name, SUM(oi.quantity) AS qty, SUM(oi.line_total_paise) AS rev
-       FROM order_items oi
-       JOIN orders o ON o.id = oi.order_id
-       WHERE o.tenant_id = $1 AND o.token_date = $2 AND o.status IN ('PAID', 'PREPARING', 'READY', 'COLLECTED')
-       GROUP BY oi.item_name
-       ORDER BY qty DESC
-       LIMIT 10`,
-      [tenantId, targetDate]
-    );
-
-    const printRes = await this.db.query<{ status: string; cnt: string | number }>(
-      `SELECT pj.status, COUNT(*) AS cnt
-       FROM print_jobs pj
-       JOIN orders o ON o.id = pj.order_id
-       WHERE o.tenant_id = $1 AND o.token_date = $2
-       GROUP BY pj.status`,
-      [tenantId, targetDate]
-    );
-
-    const printStats: Record<string, number> = { PENDING: 0, PRINTING: 0, DONE: 0, FAILED: 0 };
-    for (const row of printRes.rows) {
-      printStats[row.status] = Number(row.cnt);
-    }
-
-    return {
-      date: targetDate,
-      totalOrders,
-      totalRevenuePaise,
-      taxCollectedPaise,
-      cancelledOrders,
-      refundedPaise,
-      countsByStatus,
-      topItems: itemsRes.rows.map((r) => ({
-        itemName: r.item_name,
-        quantity: Number(r.qty),
-        revenuePaise: Number(r.rev),
-      })),
-      printStats,
-    };
+  async getDailySummary(date?: string, tenantId = DEFAULT_TENANT_ID) {
+    return this.reportingService.getDailySummary(date, tenantId);
   }
 
   async getSalesReport(
     tenantId = DEFAULT_TENANT_ID,
     range: 'daily' | 'weekly' | 'monthly' = 'daily',
     anchorDate?: string
-  ): Promise<{
-    range: 'daily' | 'weekly' | 'monthly';
-    fromDate: string;
-    toDate: string;
-    totalOrders: number;
-    grossRevenuePaise: number;
-    taxCollectedPaise: number;
-    cancelledOrders: number;
-    refundedPaise: number;
-    paymentMethodSplit: Array<{ provider: string; count: number; amountPaise: number }>;
-    peakHours: Array<{ hour: number; count: number }>;
-    topItems: Array<{ itemName: string; quantity: number; revenuePaise: number }>;
-  }> {
-    const tenantCfg = await this.getTenantConfig(this.db, tenantId);
-    const toDate = anchorDate ?? getCanteenDateString(this.nowFn(), tenantCfg.timezone);
-    const d = new Date(`${toDate}T00:00:00Z`);
-    const daysBack = range === 'monthly' ? 29 : range === 'weekly' ? 6 : 0;
-    d.setUTCDate(d.getUTCDate() - daysBack);
-    const fromDate = d.toISOString().slice(0, 10);
-
-    const ordersRes = await this.db.query<{
-      id: string;
-      status: OrderStatus;
-      total_paise: number;
-      tax_paise: number;
-      refund_amount_paise: number;
-      paid_at: string | null;
-    }>(
-      `SELECT id, status, total_paise, tax_paise, refund_amount_paise, paid_at
-       FROM orders
-       WHERE tenant_id = $1 AND token_date >= $2 AND token_date <= $3
-         AND status IN ('PAID', 'PREPARING', 'READY', 'COLLECTED', 'CANCELLED')`,
-      [tenantId, fromDate, toDate]
-    );
-
-    let totalOrders = 0;
-    let grossRevenuePaise = 0;
-    let taxCollectedPaise = 0;
-    let cancelledOrders = 0;
-    let refundedPaise = 0;
-    const hourBuckets = Array.from({ length: 24 }, (_, hour) => ({ hour, count: 0 }));
-
-    for (const row of ordersRes.rows) {
-      if (row.status === 'CANCELLED') {
-        cancelledOrders++;
-        refundedPaise += Number(row.refund_amount_paise ?? 0);
-      } else {
-        totalOrders++;
-        grossRevenuePaise += Number(row.total_paise);
-        taxCollectedPaise += Number(row.tax_paise ?? 0);
-        if (row.paid_at) {
-          const dt = new Date(row.paid_at);
-          // Convert to tenant's configured local timezone hour
-          const hourStr = new Intl.DateTimeFormat('en-US', {
-            timeZone: tenantCfg.timezone,
-            hour: '2-digit',
-            hour12: false,
-          }).format(dt);
-          const h = Number(hourStr) % 24;
-          if (!Number.isNaN(h) && hourBuckets[h]) {
-            hourBuckets[h].count++;
-          }
-        }
-      }
-    }
-
-    const payRes = await this.db.query<{
-      provider: string;
-      cnt: string | number;
-      amt: string | number;
-    }>(
-      `SELECT p.provider, COUNT(*) AS cnt, COALESCE(SUM(p.amount_paise), 0) AS amt
-       FROM payments p
-       JOIN orders o ON o.id = p.order_id
-       WHERE o.tenant_id = $1 AND o.token_date >= $2 AND o.token_date <= $3
-         AND p.status IN ('CAPTURED', 'REFUNDED')
-       GROUP BY p.provider`,
-      [tenantId, fromDate, toDate]
-    );
-
-    const itemsRes = await this.db.query<{
-      item_name: string;
-      qty: string | number;
-      rev: string | number;
-    }>(
-      `SELECT oi.item_name, SUM(oi.quantity) AS qty, SUM(oi.line_total_paise) AS rev
-       FROM order_items oi
-       JOIN orders o ON o.id = oi.order_id
-       WHERE o.tenant_id = $1 AND o.token_date >= $2 AND o.token_date <= $3
-         AND o.status IN ('PAID', 'PREPARING', 'READY', 'COLLECTED')
-       GROUP BY oi.item_name
-       ORDER BY qty DESC
-       LIMIT 10`,
-      [tenantId, fromDate, toDate]
-    );
-
-    return {
-      range,
-      fromDate,
-      toDate,
-      totalOrders,
-      grossRevenuePaise,
-      taxCollectedPaise,
-      cancelledOrders,
-      refundedPaise,
-      paymentMethodSplit: payRes.rows.map((r) => ({
-        provider: r.provider,
-        count: Number(r.cnt),
-        amountPaise: Number(r.amt),
-      })),
-      peakHours: hourBuckets,
-      topItems: itemsRes.rows.map((r) => ({
-        itemName: r.item_name,
-        quantity: Number(r.qty),
-        revenuePaise: Number(r.rev),
-      })),
-    };
+  ) {
+    return this.reportingService.getSalesReport(tenantId, range, anchorDate);
   }
 
-  async getOwnerAnalytics(tenantId = DEFAULT_TENANT_ID): Promise<{
-    todayRevenuePaise: number;
-    weekRevenuePaise: number;
-    monthRevenuePaise: number;
-    todayOrders: number;
-    avgPrepMinutesActual: number | null;
-    failedPrintsCount: number;
-    cancelledOrdersCount: number;
-    hourlyHeatmap: Array<{ hour: number; count: number }>;
-    topItems: Array<{ itemName: string; quantity: number; revenuePaise: number }>;
-    paymentSplit: Array<{ provider: string; count: number; amountPaise: number }>;
-  }> {
-    const tenantCfg = await this.getTenantConfig(this.db, tenantId);
-    const today = getCanteenDateString(this.nowFn(), tenantCfg.timezone);
-    const [daily, weekly, monthly, prepRes, failedPrintsRes] = await Promise.all([
-      this.getSalesReport(tenantId, 'daily', today),
-      this.getSalesReport(tenantId, 'weekly', today),
-      this.getSalesReport(tenantId, 'monthly', today),
-      this.db.query<{ paid_at: string; ready_at: string }>(
-        `SELECT paid_at, ready_at FROM orders
-         WHERE tenant_id = $1 AND paid_at IS NOT NULL AND ready_at IS NOT NULL
-         ORDER BY created_at DESC LIMIT 200`,
-        [tenantId]
-      ),
-      this.db.query<{ cnt: string | number }>(
-        `SELECT COUNT(*) AS cnt FROM print_jobs WHERE tenant_id = $1 AND status = 'FAILED'`,
-        [tenantId]
-      ),
-    ]);
-
-    let prepTotalMs = 0;
-    let prepCount = 0;
-    for (const r of prepRes.rows) {
-      const diff = new Date(r.ready_at).getTime() - new Date(r.paid_at).getTime();
-      if (diff >= 0 && diff < 3 * 60 * 60 * 1000) {
-        prepTotalMs += diff;
-        prepCount++;
-      }
-    }
-
-    return {
-      todayRevenuePaise: daily.grossRevenuePaise,
-      weekRevenuePaise: weekly.grossRevenuePaise,
-      monthRevenuePaise: monthly.grossRevenuePaise,
-      todayOrders: daily.totalOrders,
-      avgPrepMinutesActual: prepCount > 0 ? Math.round((prepTotalMs / prepCount / 60000) * 10) / 10 : null,
-      failedPrintsCount: Number(failedPrintsRes.rows[0]?.cnt ?? 0),
-      cancelledOrdersCount: monthly.cancelledOrders,
-      hourlyHeatmap: weekly.peakHours,
-      topItems: monthly.topItems,
-      paymentSplit: monthly.paymentMethodSplit,
-    };
+  async getOwnerAnalytics(tenantId = DEFAULT_TENANT_ID) {
+    return this.reportingService.getOwnerAnalytics(tenantId);
   }
 }

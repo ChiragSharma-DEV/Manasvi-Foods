@@ -40,7 +40,7 @@ export function signAuthToken(
 }
 
 export function verifyAuthToken(token: string, secret = env.JWT_SECRET): AuthPayload {
-  const decoded = jwt.verify(token, secret);
+  const decoded = jwt.verify(token, secret, { algorithms: ['HS256'] });
   if (
     typeof decoded === 'string' ||
     !decoded.sub ||
@@ -56,6 +56,36 @@ export function verifyAuthToken(token: string, secret = env.JWT_SECRET): AuthPay
     role: decoded.role as UserRole,
     tenantId: String(decoded.tenantId),
   };
+}
+
+export function signOrderAccessToken(
+  orderId: string,
+  tenantId: string,
+  secret = env.JWT_SECRET
+): string {
+  return jwt.sign({ sub: orderId, tenantId, typ: 'order_access' }, secret, {
+    algorithm: 'HS256',
+    expiresIn: '24h',
+  });
+}
+
+export function verifyOrderAccessToken(
+  token: string,
+  expectedOrderId: string,
+  expectedTenantId: string,
+  secret = env.JWT_SECRET
+): boolean {
+  try {
+    const decoded = jwt.verify(token, secret, { algorithms: ['HS256'] });
+    return (
+      typeof decoded !== 'string' &&
+      decoded.typ === 'order_access' &&
+      decoded.sub === expectedOrderId &&
+      decoded.tenantId === expectedTenantId
+    );
+  } catch {
+    return false;
+  }
 }
 
 export function generateOpaqueToken(bytes = 48): string {

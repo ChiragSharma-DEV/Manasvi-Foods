@@ -6,10 +6,10 @@ const SCREENSHOT_DIR = path.resolve(process.cwd(), 'e2e/screenshots');
 
 async function placeStudentOrder(page: Page, studentName: string, dishName = 'Masala Dosa'): Promise<string> {
   await page.goto('/');
-  await expect(page.getByText('Manasvi Foods')).toBeVisible();
-  await expect(page.getByText(dishName)).toBeVisible();
+  await expect(page.getByRole('banner').getByText('Manasvi Foods')).toBeVisible();
 
   const card = page.locator('.menu-card', { hasText: dishName });
+  await expect(card).toBeVisible();
   await card.getByRole('button', { name: /\+ Add/i }).click();
   await page.getByRole('button', { name: /View Cart & Pay/i }).click();
 
@@ -39,9 +39,46 @@ test.describe('Manasvi Foods Browser E2E', () => {
   });
 
   test('student order: browse menu, checkout, mock payment, and receive token QR', async ({ page }) => {
+    const failedImageRequests: string[] = [];
+    page.on('response', (res) => {
+      if (res.url().includes('/images/') && res.status() >= 400) {
+        failedImageRequests.push(`${res.status()} ${res.url()}`);
+      }
+    });
+
     await page.goto('/');
-    await expect(page.getByText('Manasvi Foods')).toBeVisible();
-    await expect(page.getByText('Masala Dosa')).toBeVisible();
+    await expect(page.getByRole('banner').getByText('Manasvi Foods')).toBeVisible();
+    await expect(page.locator('.menu-card', { hasText: 'Masala Dosa' })).toBeVisible();
+    await page.evaluate(async () => {
+      const imgs = Array.from(document.querySelectorAll('.menu-card img')) as HTMLImageElement[];
+      await Promise.all(
+        imgs.map(
+          (img) =>
+            new Promise<void>((resolve) => {
+              if (img.complete) {
+                img.decode().catch(() => {}).finally(resolve);
+                return;
+              }
+              img.addEventListener('load', () => {
+                img.decode().catch(() => {}).finally(resolve);
+              }, { once: true });
+              img.addEventListener('error', () => resolve(), { once: true });
+            })
+        )
+      );
+    });
+    const imgStates = await page.evaluate(() =>
+      Array.from(document.querySelectorAll('.menu-card img')).map((el) => {
+        const img = el as HTMLImageElement;
+        return { alt: img.alt, complete: img.complete, naturalWidth: img.naturalWidth };
+      })
+    );
+    expect(failedImageRequests).toEqual([]);
+    expect(imgStates.length).toBeGreaterThan(0);
+    for (const st of imgStates) {
+      expect(st.complete, `${st.alt} should be complete`).toBe(true);
+      expect(st.naturalWidth, `${st.alt} should have non-zero width`).toBeGreaterThan(0);
+    }
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, '01-student-menu.png'), fullPage: true });
 
     const tokenLabel = await placeStudentOrder(page, 'Aarav Mehta', 'Masala Dosa');

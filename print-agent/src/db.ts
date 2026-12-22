@@ -40,6 +40,7 @@ export class PostgresPrintQueueStore implements PrintQueueStore {
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
+      await client.query(`SELECT set_config('app.current_tenant_id', $1, true)`, [tenantId || '*']);
       const tenantFilter = tenantId ? ' AND tenant_id = $1' : '';
       const params = tenantId ? [tenantId] : [];
       const selectRes = await client.query<PrintJobRecord>(
@@ -80,6 +81,7 @@ export class PostgresPrintQueueStore implements PrintQueueStore {
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
+      await client.query(`SELECT set_config('app.current_tenant_id', '*', true)`);
       await client.query(
         `UPDATE print_jobs
          SET status = 'DONE', printed_at = NOW(), updated_at = NOW(), last_error = NULL
@@ -106,47 +108,81 @@ export class PostgresPrintQueueStore implements PrintQueueStore {
     errorMessage: string,
     baseBackoffMs: number
   ): Promise<'PENDING' | 'FAILED'> {
+    const client = await this.pool.connect();
     const nextAttempts = job.attempts + 1;
-    if (nextAttempts >= job.max_attempts) {
-      await this.pool.query(
-        `UPDATE print_jobs
-         SET status = 'FAILED', attempts = $1, last_error = $2, updated_at = NOW()
-         WHERE id = $3`,
-        [nextAttempts, errorMessage, job.id]
-      );
-      return 'FAILED';
-    }
+    try {
+      await client.query('BEGIN');
+      await client.query(`SELECT set_config('app.current_tenant_id', $1, true)`, [job.tenant_id || '*']);
+      if (nextAttempts >= job.max_attempts) {
+        await client.query(
+          `UPDATE print_jobs
+           SET status = 'FAILED', attempts = $1, last_error = $2, updated_at = NOW()
+           WHERE id = $3`,
+          [nextAttempts, errorMessage, job.id]
+        );
+        await client.query('COMMIT');
+        return 'FAILED';
+      }
 
-    const delayMs = baseBackoffMs * Math.pow(2, job.attempts);
-    await this.pool.query(
-      `UPDATE print_jobs
-       SET status = 'PENDING', attempts = $1, next_retry_at = NOW() + ($2 * INTERVAL '1 millisecond'), last_error = $3, updated_at = NOW()
-       WHERE id = $4`,
-      [nextAttempts, delayMs, errorMessage, job.id]
-    );
-    return 'PENDING';
+      const delayMs = baseBackoffMs * Math.pow(2, job.attempts);
+      await client.query(
+        `UPDATE print_jobs
+         SET status = 'PENDING', attempts = $1, next_retry_at = NOW() + ($2 * INTERVAL '1 millisecond'), last_error = $3, updated_at = NOW()
+         WHERE id = $4`,
+        [nextAttempts, delayMs, errorMessage, job.id]
+      );
+      await client.query('COMMIT');
+      return 'PENDING';
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw err;
+    } finally {
+      client.release();
+    }
   }
 
   async recoverStuckJobs(staleMs = 60000): Promise<number> {
-    const res = await this.pool.query(
-      `UPDATE print_jobs
-       SET status = 'PENDING', updated_at = NOW()
-       WHERE status = 'PRINTING' AND updated_at < NOW() - ($1 * INTERVAL '1 millisecond')`,
-      [staleMs]
-    );
-    return res.rowCount ?? 0;
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(`SELECT set_config('app.current_tenant_id', '*', true)`);
+      const res = await client.query(
+        `UPDATE print_jobs
+         SET status = 'PENDING', updated_at = NOW()
+         WHERE status = 'PRINTING' AND updated_at < NOW() - ($1 * INTERVAL '1 millisecond')`,
+        [staleMs]
+      );
+      await client.query('COMMIT');
+      return res.rowCount ?? 0;
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw err;
+    } finally {
+      client.release();
+    }
   }
 
   async recordHeartbeat(apiKey: string): Promise<string | null> {
     const hash = crypto.createHash('sha256').update(apiKey.trim()).digest('hex');
-    const res = await this.pool.query<{ tenant_id: string }>(
-      `UPDATE print_agents
-       SET last_heartbeat_at = NOW(), last_status = 'ONLINE'
-       WHERE api_key_hash = $1 AND is_active = TRUE
-       RETURNING tenant_id`,
-      [hash]
-    );
-    return res.rows[0]?.tenant_id ?? null;
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(`SELECT set_config('app.current_tenant_id', '*', true)`);
+      const res = await client.query<{ tenant_id: string }>(
+        `UPDATE print_agents
+         SET last_heartbeat_at = NOW(), last_status = 'ONLINE'
+         WHERE api_key_hash = $1 AND is_active = TRUE
+         RETURNING tenant_id`,
+        [hash]
+      );
+      await client.query('COMMIT');
+      return res.rows[0]?.tenant_id ?? null;
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw err;
+    } finally {
+      client.release();
+    }
   }
 
   async close(): Promise<void> {

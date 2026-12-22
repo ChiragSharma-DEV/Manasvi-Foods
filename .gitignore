@@ -1,6 +1,9 @@
 node_modules
 dist
 build
+target
+*.tsbuildinfo
+frontend/.taste-skill
 *.db
 *.db-wal
 *.db-shm

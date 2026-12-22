@@ -236,11 +236,22 @@ describe('Unit: Token Counter, Idempotency, Server Pricing, Cash Order, Validati
       NOTIFICATION_PROVIDER: 'webhook',
       JWT_SECRET: 'prod-super-strong-jwt-secret-key-987654',
       QR_HMAC_SECRET: 'prod-super-strong-qr-hmac-secret-987654',
+      TENANT_ENCRYPTION_KEY: 'prod-super-strong-tenant-enc-key-987654',
       STAFF_DEFAULT_PASSWORD: 'StrongStaffPassword!2026',
       ADMIN_DEFAULT_PASSWORD: 'StrongAdminPassword!2026',
+      SUPER_ADMIN_DEFAULT_PASSWORD: 'StrongSuperAdminPassword!2026',
+      PRINT_AGENT_DEFAULT_KEY: 'mf_pa_prod_strong_key_987654',
+      RAZORPAY_KEY_ID: 'rzp_live_12345',
+      RAZORPAY_KEY_SECRET: 'rzp_live_secret_12345',
+      RAZORPAY_WEBHOOK_SECRET: 'rzp_whsec_12345',
     };
 
     expect(() => loadEnv(validProdBase)).not.toThrow();
+    expect(() => loadEnv({ ...validProdBase, TENANT_ENCRYPTION_KEY: '' })).toThrow(/TENANT_ENCRYPTION_KEY/);
+    expect(() => loadEnv({ ...validProdBase, PRINT_AGENT_DEFAULT_KEY: 'mf_pa_dev_key_1' })).toThrow(
+      /PRINT_AGENT_DEFAULT_KEY/
+    );
+    expect(() => loadEnv({ ...validProdBase, RAZORPAY_WEBHOOK_SECRET: '' })).toThrow(/RAZORPAY_WEBHOOK_SECRET/);
     expect(() => loadEnv({ ...validProdBase, PAYMENT_PROVIDER: 'mock' })).toThrow(/PAYMENT_PROVIDER=mock/);
     expect(() => loadEnv({ ...validProdBase, OTP_PROVIDER: 'mock' })).toThrow(/OTP_PROVIDER=mock/);
     expect(() => loadEnv({ ...validProdBase, NOTIFICATION_PROVIDER: 'mock' })).toThrow(

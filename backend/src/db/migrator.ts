@@ -4,6 +4,7 @@ import { createDbClient, DbClient, SqliteWalDbClient } from './client.js';
 import { migration001 } from './migrations/001_saas_multitenant.js';
 import { migration002 } from './migrations/002_rls_app_role.js';
 import { migration003 } from './migrations/003_hardening_time_and_refunds.js';
+import { migration004 } from './migrations/004_rls_strict_isolation.js';
 
 export interface Migration {
   version: string;
@@ -12,7 +13,7 @@ export interface Migration {
   sqliteSql: string;
 }
 
-const MIGRATIONS: Migration[] = [migration001, migration002, migration003];
+const MIGRATIONS: Migration[] = [migration001, migration002, migration003, migration004];
 
 export async function runMigrations(db: DbClient): Promise<string[]> {
   const applied: string[] = [];

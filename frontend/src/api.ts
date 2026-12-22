@@ -21,9 +21,47 @@ export function formatRupees(paise: number): string {
   return `₹${(paise / 100).toFixed(paise % 100 === 0 ? 0 : 2)}`;
 }
 
+const ORDER_TOKENS_KEY = 'mf_order_tokens';
+
+function saveOrderAccessToken(orderId: string, token: string): void {
+  try {
+    const map = JSON.parse(localStorage.getItem(ORDER_TOKENS_KEY) || '{}') as Record<string, string>;
+    const entries = Object.entries(map).filter(([k]) => k !== orderId);
+    entries.unshift([orderId, token]);
+    localStorage.setItem(ORDER_TOKENS_KEY, JSON.stringify(Object.fromEntries(entries.slice(0, 20))));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function getOrderAccessToken(orderId: string): string | null {
+  try {
+    const map = JSON.parse(localStorage.getItem(ORDER_TOKENS_KEY) || '{}') as Record<string, string>;
+    return map[orderId] ?? null;
+  } catch {
+    return null;
+  }
+}
+
 function getCookie(name: string): string | null {
   const match = document.cookie.match(new RegExp(`(?:^|; )${name}=([^;]*)`));
   return match ? decodeURIComponent(match[1]) : null;
+}
+
+export class ApiError extends Error {
+  constructor(
+    public readonly status: number,
+    message: string
+  ) {
+    super(message);
+    this.name = 'ApiError';
+  }
+}
+
+let authTokenListener: ((token: string | null) => void) | null = null;
+
+export function setAuthTokenListener(listener: ((token: string | null) => void) | null): void {
+  authTokenListener = listener;
 }
 
 let refreshPromise: Promise<string | null> | null = null;
@@ -46,6 +84,7 @@ async function tryRefreshSession(): Promise<string | null> {
         const data = (await res.json()) as { token?: string };
         if (data.token) {
           localStorage.setItem('canteen_auth_token', data.token);
+          authTokenListener?.(data.token);
           return data.token;
         }
         return null;
@@ -86,7 +125,7 @@ async function request<T>(
   }
   const data = (await res.json().catch(() => ({}))) as { message?: string; error?: string } & T;
   if (!res.ok) {
-    throw new Error(data.message || data.error || `Request failed (${res.status})`);
+    throw new ApiError(res.status, data.message || data.error || `Request failed (${res.status})`);
   }
   return data;
 }
@@ -211,22 +250,45 @@ export const api = {
   resetDailyStock: (token: string) =>
     request<{ updatedCount: number }>('/menu/reset-stock', { method: 'POST' }, token),
 
-  createOrder: (body: {
-    studentName: string;
-    studentPhone?: string;
-    pickupSlotId?: string | null;
-    items: Array<{ menuItemId: string; quantity: number }>;
-  }, studentToken?: string | null) =>
-    request<{ order: Order }>('/orders', { method: 'POST', body: JSON.stringify(body) }, studentToken),
-
-  getOrder: (id: string) => request<{ order: Order }>(`/orders/${id}`),
-
-  cancelOrderByStudent: (id: string, reason?: string, studentToken?: string | null) =>
-    request<{ order: Order; alreadyCancelled: boolean }>(
-      `/orders/${id}/cancel`,
-      { method: 'POST', body: JSON.stringify({ reason }) },
+  createOrder: async (
+    body: {
+      studentName: string;
+      studentPhone?: string;
+      pickupSlotId?: string | null;
+      items: Array<{ menuItemId: string; quantity: number }>;
+    },
+    studentToken?: string | null
+  ) => {
+    const res = await request<{ order: Order; orderAccessToken?: string }>(
+      '/orders',
+      { method: 'POST', body: JSON.stringify(body) },
       studentToken
-    ),
+    );
+    if (res.orderAccessToken) {
+      saveOrderAccessToken(res.order.id, res.orderAccessToken);
+    }
+    return res;
+  },
+
+  getOrder: (id: string) => {
+    const orderToken = getOrderAccessToken(id);
+    return request<{ order: Order }>(`/orders/${id}`, {
+      headers: orderToken ? { 'X-Order-Token': orderToken } : undefined,
+    });
+  },
+
+  cancelOrderByStudent: (id: string, reason?: string, studentToken?: string | null) => {
+    const orderToken = getOrderAccessToken(id);
+    return request<{ order: Order; alreadyCancelled: boolean }>(
+      `/orders/${id}/cancel`,
+      {
+        method: 'POST',
+        headers: orderToken ? { 'X-Order-Token': orderToken } : undefined,
+        body: JSON.stringify({ reason }),
+      },
+      studentToken
+    );
+  },
 
   requestStudentOtp: (phone: string) =>
     request<{ status: string; devOtp?: string }>('/student/otp/request', {
@@ -329,4 +391,23 @@ export const api = {
     request<{ job: PrintJob }>(`/staff/print-jobs/${jobId}/retry`, { method: 'POST' }, token),
 
   getSummary: (token: string) => request<{ summary: DailySummary }>('/staff/summary', {}, token),
+
+  exportSalesCsv: async (token: string, range: string): Promise<Blob> => {
+    const doFetch = (authToken: string) =>
+      fetch(`${API_BASE}/staff/reports/export.csv?range=${encodeURIComponent(range)}`, {
+        headers: { Authorization: `Bearer ${authToken}` },
+        credentials: 'include',
+      });
+    let res = await doFetch(token);
+    if (res.status === 401) {
+      const refreshed = await tryRefreshSession();
+      if (refreshed) {
+        res = await doFetch(refreshed);
+      }
+    }
+    if (!res.ok) {
+      throw new ApiError(res.status, 'Failed to export CSV');
+    }
+    return res.blob();
+  },
 };

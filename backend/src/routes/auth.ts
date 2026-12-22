@@ -22,8 +22,11 @@ import {
   sha256Hex,
   signAuthToken,
   UserRole,
+  verifyAuthToken,
   verifyPassword,
 } from '../utils/crypto.js';
+
+const DUMMY_PASSWORD_HASH = hashPassword('dummy-timing-equalizer-secret');
 import { nowIso } from '../utils/time.js';
 
 const LoginSchema = z.object({
@@ -109,6 +112,8 @@ export function createAuthRouter(
       );
 
       if (userRes.rowCount === 0) {
+        // Equalize timing to mitigate username enumeration
+        verifyPassword(password, DUMMY_PASSWORD_HASH);
         await auditService.record({
           tenantId,
           actorUsername: username,
@@ -146,18 +151,25 @@ export function createAuthRouter(
         const shouldLock = nextFailures >= env.LOGIN_MAX_FAILURES;
         if (db.dialect === 'postgres') {
           await db.execute(
-            shouldLock
-              ? `UPDATE users SET failed_login_attempts = $1, locked_until = NOW() + ($2 * INTERVAL '1 minute') WHERE id = $3`
-              : `UPDATE users SET failed_login_attempts = $1, locked_until = NULL WHERE id = $2`,
-            shouldLock ? [nextFailures, env.LOGIN_LOCKOUT_MINUTES, user.id] : [nextFailures, user.id]
+            `UPDATE users
+             SET failed_login_attempts = failed_login_attempts + 1,
+                 locked_until = CASE
+                   WHEN failed_login_attempts + 1 >= $1 THEN NOW() + ($2 * INTERVAL '1 minute')
+                   ELSE NULL
+                 END
+             WHERE id = $3`,
+            [env.LOGIN_MAX_FAILURES, env.LOGIN_LOCKOUT_MINUTES, user.id]
           );
         } else {
           const lockedUntil = shouldLock
             ? new Date(nowMs + env.LOGIN_LOCKOUT_MINUTES * 60 * 1000).toISOString()
             : null;
           await db.execute(
-            'UPDATE users SET failed_login_attempts = $1, locked_until = $2 WHERE id = $3',
-            [nextFailures, lockedUntil, user.id]
+            `UPDATE users
+             SET failed_login_attempts = failed_login_attempts + 1,
+                 locked_until = CASE WHEN failed_login_attempts + 1 >= $1 THEN $2 ELSE NULL END
+             WHERE id = $3`,
+            [env.LOGIN_MAX_FAILURES, lockedUntil, user.id]
           );
         }
 
@@ -245,7 +257,7 @@ export function createAuthRouter(
     }
   });
 
-  router.post('/refresh', async (req: AuthenticatedRequest, res, next) => {
+  router.post('/refresh', authLimiter, async (req: AuthenticatedRequest, res, next) => {
     try {
       const cookieRefresh = req.cookies?.[REFRESH_COOKIE_NAME] as string | undefined;
       const parsedBody = RefreshBodySchema.parse(req.body);
@@ -259,66 +271,80 @@ export function createAuthRouter(
       }
 
       const tokenHash = sha256Hex(rawRefresh);
-      const expiredExpr = db.dialect === 'postgres' ? '(rt.expires_at <= NOW())' : '0';
-      const rowRes = await db.query<{
-        id: string;
-        user_id: string;
-        expires_at: string;
-        revoked_at: string | null;
-        is_expired: boolean | number;
-        username: string;
-        role: UserRole;
-        tenant_id: string;
-      }>(
-        `SELECT rt.id, rt.user_id, rt.expires_at, rt.revoked_at, ${expiredExpr} AS is_expired, u.username, u.role, u.tenant_id
-         FROM refresh_tokens rt
-         JOIN users u ON u.id = rt.user_id
-         WHERE rt.token_hash = $1`,
-        [tokenHash]
-      );
-
-      if (rowRes.rowCount === 0) {
-        throw new AppError(401, 'INVALID_REFRESH_TOKEN', 'Refresh token is invalid');
-      }
-      const rt = rowRes.rows[0];
-      const isExpired =
-        db.dialect === 'postgres'
-          ? Boolean(rt.is_expired)
-          : new Date(rt.expires_at).getTime() <= Date.now();
-      if (rt.revoked_at || isExpired) {
-        throw new AppError(401, 'EXPIRED_REFRESH_TOKEN', 'Refresh token expired or revoked');
-      }
-
       const now = nowIso();
       const newRefresh = generateOpaqueToken(48);
       const newCsrf = generateOpaqueToken(24);
 
-      await db.withTransaction(async (tx) => {
+      const rotatedUser = await db.withTransaction(async (tx) => {
+        const expiredExpr = tx.dialect === 'postgres' ? '(rt.expires_at <= NOW())' : '0';
+        const rowRes = await tx.query<{
+          id: string;
+          user_id: string;
+          expires_at: string;
+          revoked_at: string | null;
+          is_expired: boolean | number;
+          username: string;
+          role: UserRole;
+          tenant_id: string;
+        }>(
+          `SELECT rt.id, rt.user_id, rt.expires_at, rt.revoked_at, ${expiredExpr} AS is_expired, u.username, u.role, u.tenant_id
+           FROM refresh_tokens rt
+           JOIN users u ON u.id = rt.user_id
+           WHERE rt.token_hash = $1`,
+          [tokenHash]
+        );
+
+        if (rowRes.rowCount === 0) {
+          throw new AppError(401, 'INVALID_REFRESH_TOKEN', 'Refresh token is invalid');
+        }
+        const rt = rowRes.rows[0];
+        const isExpired =
+          tx.dialect === 'postgres'
+            ? Boolean(rt.is_expired)
+            : new Date(rt.expires_at).getTime() <= Date.now();
+        if (rt.revoked_at || isExpired) {
+          throw new AppError(401, 'EXPIRED_REFRESH_TOKEN', 'Refresh token expired or revoked');
+        }
+
         if (tx.dialect === 'postgres') {
-          await tx.execute('UPDATE refresh_tokens SET revoked_at = NOW() WHERE id = $1', [rt.id]);
+          const revRes = await tx.execute(
+            'UPDATE refresh_tokens SET revoked_at = NOW() WHERE id = $1 AND revoked_at IS NULL',
+            [rt.id]
+          );
+          if (revRes.rowCount === 0) {
+            throw new AppError(401, 'EXPIRED_REFRESH_TOKEN', 'Refresh token already rotated');
+          }
           await tx.execute(
             `INSERT INTO refresh_tokens (id, user_id, token_hash, expires_at, created_at)
              VALUES ($1, $2, $3, NOW() + ($4 * INTERVAL '1 day'), NOW())`,
             [crypto.randomUUID(), rt.user_id, sha256Hex(newRefresh), env.REFRESH_TOKEN_TTL_DAYS]
           );
         } else {
+          const revRes = await tx.execute(
+            'UPDATE refresh_tokens SET revoked_at = $1 WHERE id = $2 AND revoked_at IS NULL',
+            [now, rt.id]
+          );
+          if (revRes.rowCount === 0) {
+            throw new AppError(401, 'EXPIRED_REFRESH_TOKEN', 'Refresh token already rotated');
+          }
           const newExpiresAt = new Date(
             Date.now() + env.REFRESH_TOKEN_TTL_DAYS * 24 * 60 * 60 * 1000
           ).toISOString();
-          await tx.execute('UPDATE refresh_tokens SET revoked_at = $1 WHERE id = $2', [now, rt.id]);
           await tx.execute(
             `INSERT INTO refresh_tokens (id, user_id, token_hash, expires_at, created_at)
              VALUES ($1, $2, $3, $4, $5)`,
             [crypto.randomUUID(), rt.user_id, sha256Hex(newRefresh), newExpiresAt, now]
           );
         }
+
+        return rt;
       });
 
       const accessToken = signAuthToken({
-        sub: rt.user_id,
-        username: rt.username,
-        role: rt.role,
-        tenantId: rt.tenant_id,
+        sub: rotatedUser.user_id,
+        username: rotatedUser.username,
+        role: rotatedUser.role,
+        tenantId: rotatedUser.tenant_id,
       });
 
       setAuthCookies(res, accessToken, newRefresh, newCsrf, isProd);
@@ -326,10 +352,10 @@ export function createAuthRouter(
         token: accessToken,
         csrfToken: newCsrf,
         user: {
-          id: rt.user_id,
-          username: rt.username,
-          role: rt.role,
-          tenantId: rt.tenant_id,
+          id: rotatedUser.user_id,
+          username: rotatedUser.username,
+          role: rotatedUser.role,
+          tenantId: rotatedUser.tenant_id,
         },
       });
     } catch (err) {
@@ -337,25 +363,46 @@ export function createAuthRouter(
     }
   });
 
-  router.post('/logout', async (req: TenantScopedRequest, res, next) => {
+  router.post('/logout', authLimiter, async (req: TenantScopedRequest, res, next) => {
     try {
       const cookieRefresh = req.cookies?.[REFRESH_COOKIE_NAME] as string | undefined;
+      const parsedBody = RefreshBodySchema.parse(req.body);
+      const tokenToRevoke = cookieRefresh || parsedBody?.refreshToken;
       if (cookieRefresh) {
         verifyCsrfIfCookieAuth(req);
+      }
+      if (tokenToRevoke) {
         await db.execute('UPDATE refresh_tokens SET revoked_at = $1 WHERE token_hash = $2', [
           nowIso(),
-          sha256Hex(cookieRefresh),
+          sha256Hex(tokenToRevoke),
         ]);
       }
-      if (req.user) {
+
+      let actor = req.user ?? null;
+      if (!actor) {
+        const authHeader = req.headers.authorization;
+        const rawToken =
+          authHeader && authHeader.startsWith('Bearer ')
+            ? authHeader.slice('Bearer '.length).trim()
+            : (req.cookies?.[ACCESS_COOKIE_NAME] as string | undefined);
+        if (rawToken) {
+          try {
+            actor = verifyAuthToken(rawToken);
+          } catch {
+            actor = null;
+          }
+        }
+      }
+
+      if (actor) {
         await auditService.record({
-          tenantId: req.user.tenantId,
-          actorUserId: req.user.sub,
-          actorUsername: req.user.username,
-          actorRole: req.user.role,
+          tenantId: actor.tenantId,
+          actorUserId: actor.sub,
+          actorUsername: actor.username,
+          actorRole: actor.role,
           action: 'AUTH_LOGOUT',
           entityType: 'user',
-          entityId: req.user.sub,
+          entityId: actor.sub,
           ipAddress: req.ip,
           requestId: req.requestId,
         });

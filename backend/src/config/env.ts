@@ -98,6 +98,25 @@ export function validateProductionConfig(parsed: AppEnv): void {
     errors.push('ADMIN_DEFAULT_PASSWORD must be changed from the default value in production.');
   }
 
+  if (parsed.SUPER_ADMIN_DEFAULT_PASSWORD === DEFAULT_ADMIN_PASSWORD) {
+    errors.push('SUPER_ADMIN_DEFAULT_PASSWORD must be changed from the default value in production.');
+  }
+
+  if (parsed.PRINT_AGENT_DEFAULT_KEY === 'mf_pa_dev_key_1' || parsed.PRINT_AGENT_DEFAULT_KEY.length < 16) {
+    errors.push('PRINT_AGENT_DEFAULT_KEY must be changed from the default value (min 16 chars) in production.');
+  }
+
+  if (!parsed.TENANT_ENCRYPTION_KEY || parsed.TENANT_ENCRYPTION_KEY.length < 16) {
+    errors.push('TENANT_ENCRYPTION_KEY must be configured (min 16 chars) in production.');
+  }
+
+  if (
+    parsed.PAYMENT_PROVIDER === 'razorpay' &&
+    (!parsed.RAZORPAY_KEY_ID || !parsed.RAZORPAY_KEY_SECRET || !parsed.RAZORPAY_WEBHOOK_SECRET)
+  ) {
+    errors.push('RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET, and RAZORPAY_WEBHOOK_SECRET are required in production.');
+  }
+
   const origins = parsed.CORS_ORIGIN.split(',').map((s) => s.trim()).filter(Boolean);
   if (origins.length === 0 || origins.includes('*')) {
     errors.push('CORS_ORIGIN must list explicit allowed origins (no wildcard *) in production.');

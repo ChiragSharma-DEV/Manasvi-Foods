@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
-import { api } from './api';
+import { api, ApiError, setAuthTokenListener } from './api';
 import { ManasviLogo } from './components/ManasviLogo';
 import { Button, Skeleton, Toast } from './components/ui';
 import { useI18n } from './i18n/translations';
@@ -143,6 +143,19 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    setAuthTokenListener((next) => setAuthToken(next));
+    return () => setAuthTokenListener(null);
+  }, []);
+
+  useEffect(() => {
+    const onPopState = () => {
+      setTab(window.location.pathname === '/display' ? 'display' : 'order');
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  useEffect(() => {
     if (!authToken) {
       setAuthUser(null);
       return;
@@ -150,10 +163,12 @@ export function App() {
     api
       .me(authToken)
       .then((res) => setAuthUser(res.user))
-      .catch(() => {
-        localStorage.removeItem('canteen_auth_token');
-        setAuthToken(null);
-        setAuthUser(null);
+      .catch((err) => {
+        if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+          localStorage.removeItem('canteen_auth_token');
+          setAuthToken(null);
+          setAuthUser(null);
+        }
       });
   }, [authToken]);
 
@@ -165,10 +180,12 @@ export function App() {
     api
       .getStudentMe(studentToken)
       .then((res) => setStudent(res.student))
-      .catch(() => {
-        localStorage.removeItem('mf_student_token');
-        setStudentToken(null);
-        setStudent(null);
+      .catch((err) => {
+        if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+          localStorage.removeItem('mf_student_token');
+          setStudentToken(null);
+          setStudent(null);
+        }
       });
   }, [studentToken]);
 

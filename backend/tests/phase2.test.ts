@@ -200,6 +200,7 @@ describe('Phase 2: Pickup Slot Race, Stock Race, Refunds/Cancellations, Student 
     // Student cannot cancel once PREPARING
     await request(app)
       .post(`/api/orders/${order2.body.order.id}/cancel`)
+      .set('X-Order-Token', order2.body.orderAccessToken)
       .send({})
       .expect(409);
 

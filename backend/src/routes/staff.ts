@@ -76,8 +76,12 @@ const ReportQuerySchema = z.object({
 });
 
 function csvEscape(val: string | number): string {
-  const s = String(val);
-  if (s.includes(',') || s.includes('"') || s.includes('\n')) {
+  let s = String(val);
+  // Neutralize spreadsheet formula injection (=, +, -, @, tab, CR)
+  if (/^[=+\-@\t\r]/.test(s)) {
+    s = `'${s}`;
+  }
+  if (s.includes(',') || s.includes('"') || s.includes('\n') || s.includes('\r')) {
     return `"${s.replaceAll('"', '""')}"`;
   }
   return s;

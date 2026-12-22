@@ -6,6 +6,12 @@ import { TenantScopedRequest } from '../middleware/tenant.js';
 import { AuditService } from '../services/auditService.js';
 import { MenuService } from '../services/menuService.js';
 
+const SafeImageUrlSchema = z
+  .string()
+  .trim()
+  .max(500)
+  .refine((v) => !v || /^(\/|https?:\/\/)/i.test(v), 'Image URL must be a relative path or http(s) URL');
+
 const CreateMenuSchema = z.object({
   name: z.string().trim().min(2).max(100),
   description: z.string().trim().max(300).optional().default(''),
@@ -16,7 +22,7 @@ const CreateMenuSchema = z.object({
   dailyStockLimit: z.number().int().min(0).max(10000).nullable().optional(),
   remainingStock: z.number().int().min(0).max(10000).nullable().optional(),
   lowStockThreshold: z.number().int().min(1).max(500).optional().default(5),
-  imageUrl: z.string().trim().max(500).optional().default(''),
+  imageUrl: SafeImageUrlSchema.optional().default(''),
 });
 
 const UpdateMenuSchema = z
@@ -30,7 +36,7 @@ const UpdateMenuSchema = z
     dailyStockLimit: z.number().int().min(0).max(10000).nullable().optional(),
     remainingStock: z.number().int().min(0).max(10000).nullable().optional(),
     lowStockThreshold: z.number().int().min(1).max(500).optional(),
-    imageUrl: z.string().trim().max(500).optional(),
+    imageUrl: SafeImageUrlSchema.optional(),
   })
   .refine((data) => Object.keys(data).length > 0, { message: 'At least one field is required' });
 

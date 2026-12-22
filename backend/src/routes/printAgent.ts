@@ -20,7 +20,28 @@ export function createPrintAgentRouter(db: DbClient, tenantService: TenantServic
     try {
       const agent = await authAgent(req);
       const status = z.object({ status: z.string().max(32).optional() }).parse(req.body ?? {});
-      await tenantService.recordPrintAgentHeartbeat(agent.agentId, status.status ?? 'ONLINE');
+      await tenantService.recordPrintAgentHeartbeat(agent.agentId, agent.tenantId, status.status ?? 'ONLINE');
+
+      // Recover stale PRINTING jobs strictly within this agent's tenant (>60s old)
+      await db.withTenantTransaction(agent.tenantId, async (tx) => {
+        if (tx.dialect === 'postgres') {
+          await tx.execute(
+            `UPDATE print_jobs
+             SET status = 'PENDING', updated_at = NOW()
+             WHERE tenant_id = $1 AND status = 'PRINTING' AND updated_at < NOW() - INTERVAL '60 seconds'`,
+            [agent.tenantId]
+          );
+        } else {
+          const cutoff = new Date(Date.now() - 60_000).toISOString();
+          await tx.execute(
+            `UPDATE print_jobs
+             SET status = 'PENDING', updated_at = $1
+             WHERE tenant_id = $2 AND status = 'PRINTING' AND updated_at < $3`,
+            [nowIso(), agent.tenantId, cutoff]
+          );
+        }
+      });
+
       res.json({ status: 'ok', tenantId: agent.tenantId, agentId: agent.agentId });
     } catch (err) {
       next(err);
@@ -30,7 +51,7 @@ export function createPrintAgentRouter(db: DbClient, tenantService: TenantServic
   router.post('/jobs/claim', async (req, res, next) => {
     try {
       const agent = await authAgent(req);
-      await tenantService.recordPrintAgentHeartbeat(agent.agentId, 'ONLINE');
+      await tenantService.recordPrintAgentHeartbeat(agent.agentId, agent.tenantId, 'ONLINE');
 
       const job = await db.withTenantTransaction(agent.tenantId, async (tx) => {
         if (tx.dialect === 'postgres') {
@@ -67,11 +88,15 @@ export function createPrintAgentRouter(db: DbClient, tenantService: TenantServic
           [agent.tenantId, now]
         );
         if (sel.rowCount === 0) return null;
-        await tx.execute(
-          `UPDATE print_jobs SET status = 'PRINTING', updated_at = $1 WHERE id = $2 AND status = 'PENDING'`,
-          [now, sel.rows[0].id]
+        const upd = await tx.execute(
+          `UPDATE print_jobs SET status = 'PRINTING', updated_at = $1 WHERE id = $2 AND tenant_id = $3 AND status = 'PENDING'`,
+          [now, sel.rows[0].id, agent.tenantId]
         );
-        const row = await tx.query('SELECT * FROM print_jobs WHERE id = $1', [sel.rows[0].id]);
+        if (upd.rowCount === 0) return null;
+        const row = await tx.query('SELECT * FROM print_jobs WHERE id = $1 AND tenant_id = $2', [
+          sel.rows[0].id,
+          agent.tenantId,
+        ]);
         return row.rows[0];
       });
 
@@ -95,19 +120,27 @@ export function createPrintAgentRouter(db: DbClient, tenantService: TenantServic
           throw new AppError(404, 'PRINT_JOB_NOT_FOUND', 'Print job not found for this tenant');
         }
         if (tx.dialect === 'postgres') {
-          await tx.execute(
-            `UPDATE print_jobs SET status = 'DONE', printed_at = NOW(), updated_at = NOW(), last_error = NULL WHERE id = $1 AND tenant_id = $2`,
+          const upd = await tx.execute(
+            `UPDATE print_jobs SET status = 'DONE', printed_at = NOW(), updated_at = NOW(), last_error = NULL
+             WHERE id = $1 AND tenant_id = $2 AND status = 'PRINTING'`,
             [jobId, agent.tenantId]
           );
+          if (upd.rowCount === 0) {
+            throw new AppError(409, 'INVALID_JOB_STATE', 'Print job is not in PRINTING state');
+          }
           await tx.execute(
             `UPDATE coupons SET printed_at = COALESCE(printed_at, NOW()) WHERE id = $1 AND tenant_id = $2`,
             [jobRes.rows[0].coupon_id, agent.tenantId]
           );
         } else {
-          await tx.execute(
-            `UPDATE print_jobs SET status = 'DONE', printed_at = $1, updated_at = $1, last_error = NULL WHERE id = $2 AND tenant_id = $3`,
+          const upd = await tx.execute(
+            `UPDATE print_jobs SET status = 'DONE', printed_at = $1, updated_at = $1, last_error = NULL
+             WHERE id = $2 AND tenant_id = $3 AND status = 'PRINTING'`,
             [now, jobId, agent.tenantId]
           );
+          if (upd.rowCount === 0) {
+            throw new AppError(409, 'INVALID_JOB_STATE', 'Print job is not in PRINTING state');
+          }
           await tx.execute(
             `UPDATE coupons SET printed_at = COALESCE(printed_at, $1) WHERE id = $2 AND tenant_id = $3`,
             [now, jobRes.rows[0].coupon_id, agent.tenantId]
@@ -128,14 +161,17 @@ export function createPrintAgentRouter(db: DbClient, tenantService: TenantServic
       const now = nowIso();
 
       const nextStatus = await db.withTenantTransaction(agent.tenantId, async (tx) => {
-        const jobRes = await tx.query<{ attempts: number; max_attempts: number }>(
-          'SELECT attempts, max_attempts FROM print_jobs WHERE id = $1 AND tenant_id = $2',
+        const jobRes = await tx.query<{ attempts: number; max_attempts: number; status: string }>(
+          'SELECT attempts, max_attempts, status FROM print_jobs WHERE id = $1 AND tenant_id = $2',
           [jobId, agent.tenantId]
         );
         if (jobRes.rowCount === 0) {
           throw new AppError(404, 'PRINT_JOB_NOT_FOUND', 'Print job not found');
         }
         const job = jobRes.rows[0];
+        if (job.status !== 'PRINTING') {
+          throw new AppError(409, 'INVALID_JOB_STATE', 'Print job is not in PRINTING state');
+        }
         const nextAttempts = Number(job.attempts) + 1;
         if (nextAttempts >= Number(job.max_attempts)) {
           if (tx.dialect === 'postgres') {

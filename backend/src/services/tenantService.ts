@@ -318,34 +318,38 @@ export class TenantService {
 
   async authenticatePrintAgent(rawKey: string): Promise<{ agentId: string; tenantId: string; name: string }> {
     const hash = sha256Hex(rawKey.trim());
-    const res = await this.db.query<{
-      id: string;
-      tenant_id: string;
-      name: string;
-      is_active: boolean | number;
-    }>('SELECT id, tenant_id, name, is_active FROM print_agents WHERE api_key_hash = $1', [hash]);
+    return this.db.withTransaction(async (tx) => {
+      const res = await tx.query<{
+        id: string;
+        tenant_id: string;
+        name: string;
+        is_active: boolean | number;
+      }>('SELECT id, tenant_id, name, is_active FROM print_agents WHERE api_key_hash = $1', [hash]);
 
-    if (res.rowCount === 0 || !res.rows[0].is_active) {
-      throw new AppError(401, 'INVALID_PRINT_AGENT_KEY', 'Invalid or inactive print agent API key');
-    }
-    return {
-      agentId: res.rows[0].id,
-      tenantId: res.rows[0].tenant_id,
-      name: res.rows[0].name,
-    };
+      if (res.rowCount === 0 || !res.rows[0].is_active) {
+        throw new AppError(401, 'INVALID_PRINT_AGENT_KEY', 'Invalid or inactive print agent API key');
+      }
+      return {
+        agentId: res.rows[0].id,
+        tenantId: res.rows[0].tenant_id,
+        name: res.rows[0].name,
+      };
+    });
   }
 
-  async recordPrintAgentHeartbeat(agentId: string, status = 'ONLINE'): Promise<void> {
-    if (this.db.dialect === 'postgres') {
-      await this.db.execute(
-        'UPDATE print_agents SET last_heartbeat_at = NOW(), last_status = $1 WHERE id = $2',
-        [status, agentId]
+  async recordPrintAgentHeartbeat(agentId: string, tenantId: string, status = 'ONLINE'): Promise<void> {
+    await this.db.withTenantTransaction(tenantId, async (tx) => {
+      if (tx.dialect === 'postgres') {
+        await tx.execute(
+          'UPDATE print_agents SET last_heartbeat_at = NOW(), last_status = $1 WHERE id = $2 AND tenant_id = $3',
+          [status, agentId, tenantId]
+        );
+        return;
+      }
+      await tx.execute(
+        "UPDATE print_agents SET last_heartbeat_at = datetime('now'), last_status = $1 WHERE id = $2 AND tenant_id = $3",
+        [status, agentId, tenantId]
       );
-      return;
-    }
-    await this.db.execute(
-      "UPDATE print_agents SET last_heartbeat_at = datetime('now'), last_status = $1 WHERE id = $2",
-      [status, agentId]
-    );
+    });
   }
 }

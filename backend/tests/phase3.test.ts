@@ -111,12 +111,16 @@ describe('Phase 3: Multi-Tenancy, RLS Isolation, 4-Tier RBAC, Encrypted Keys, GS
       .expect(200);
     expect(aPaid.body.order.tokenNo).toBe(1);
 
-    // 5. Tenant A cannot read Tenant B's order or menu
-    await request(app).get(`/api/orders/${bOrderRes.body.order.id}`).expect(404);
+    // 5. Tenant A cannot read Tenant B's order or menu (unauthenticated returns 401; Tenant A staff returns 404)
+    await request(app).get(`/api/orders/${bOrderRes.body.order.id}`).expect(401);
     const aStaffLogin = await request(app)
       .post('/api/auth/login')
       .send({ username: 'staff', password: env.STAFF_DEFAULT_PASSWORD })
       .expect(200);
+    await request(app)
+      .get(`/api/orders/${bOrderRes.body.order.id}`)
+      .set('Authorization', `Bearer ${aStaffLogin.body.token}`)
+      .expect(404);
     const aQueue = await request(app)
       .get('/api/staff/queue')
       .set('Authorization', `Bearer ${aStaffLogin.body.token}`)

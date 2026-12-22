@@ -37,6 +37,14 @@ const CATEGORY_IMAGE_FALLBACK: Record<string, string> = {
   Beverages: '/images/dishes/dish-f12700779.jpg',
 };
 
+export function findMenuMatch<T extends { name: string }>(
+  menu: T[],
+  matchName: string
+): T | undefined {
+  const needle = matchName.toLowerCase();
+  return menu.find((m) => m.name.toLowerCase().includes(needle));
+}
+
 export function resolveDishPhoto(name: string, category: string, customImageUrl?: string): string {
   if (customImageUrl && customImageUrl.trim().length > 0) {
     return customImageUrl;

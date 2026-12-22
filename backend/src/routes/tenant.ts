@@ -8,7 +8,12 @@ import { TenantService } from '../services/tenantService.js';
 
 const UpdateTenantSettingsSchema = z.object({
   name: z.string().trim().min(2).max(100).optional(),
-  logoUrl: z.string().trim().max(500).optional(),
+  logoUrl: z
+    .string()
+    .trim()
+    .max(500)
+    .refine((v) => !v || /^(\/|https?:\/\/)/i.test(v), 'Logo URL must be a relative path or http(s) URL')
+    .optional(),
   brandColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
   gstNumber: z.string().trim().max(24).optional(),
   gstRateBps: z.number().int().min(0).max(2800).optional(),

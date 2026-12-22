@@ -90,6 +90,9 @@ export class PostgresDbClient implements DbClient {
   }
 
   async withTenantTransaction<T>(tenantId: string, fn: (tx: DbExecutor) => Promise<T>): Promise<T> {
+    if (!tenantId) {
+      throw new Error('tenantId is required for withTenantTransaction');
+    }
     const client: PoolClient = await this.pool.connect();
     const tx: DbExecutor = {
       dialect: 'postgres',
@@ -110,7 +113,13 @@ export class PostgresDbClient implements DbClient {
       await client.query('BEGIN');
       await client.query(`SELECT set_config('app.current_tenant_id', $1, true)`, [tenantId]);
       if (tenantId !== '*') {
-        await client.query('SET LOCAL ROLE manasvi_app').catch(() => undefined);
+        try {
+          await client.query('SET LOCAL ROLE manasvi_app');
+        } catch (roleErr) {
+          if (env.NODE_ENV === 'production') {
+            throw roleErr;
+          }
+        }
       }
       const result = await fn(tx);
       await client.query('COMMIT');
@@ -218,6 +227,9 @@ export async function createDbClient(options?: {
   const sqlitePath = options?.sqlitePath ?? env.SQLITE_PATH;
 
   if (mode === 'sqlite') {
+    if (env.NODE_ENV === 'production' && !options?.dbClient) {
+      throw new Error('DB_CLIENT=sqlite is forbidden in production. Configure PostgreSQL.');
+    }
     return new SqliteWalDbClient(sqlitePath);
   }
 
@@ -227,7 +239,7 @@ export async function createDbClient(options?: {
     return pgClient;
   } catch (err) {
     await pgClient.close().catch(() => undefined);
-    if (mode === 'postgres') {
+    if (mode === 'postgres' || env.NODE_ENV === 'production') {
       throw err;
     }
     console.warn(

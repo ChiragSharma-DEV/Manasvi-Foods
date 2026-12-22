@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { resolveDishPhoto } from '../../data/dishMedia';
 
 const CATEGORY_ART: Record<string, { bg: string; emoji: string }> = {
@@ -14,7 +14,7 @@ export function FoodThumb({
   category,
   imageUrl,
   className = 'food-thumb',
-  loading = 'lazy',
+  loading = 'eager',
 }: {
   name: string;
   category: string;
@@ -22,19 +22,35 @@ export function FoodThumb({
   className?: string;
   loading?: 'eager' | 'lazy';
 }) {
-  const [imgFailed, setImgFailed] = useState(false);
-  const art = CATEGORY_ART[category] ?? { bg: '#EFEAE0', emoji: '🍽️' };
-  const resolvedSrc = resolveDishPhoto(name, category, imageUrl);
+  const customSrc = imageUrl && imageUrl.trim().length > 0 ? imageUrl.trim() : '';
+  const curatedSrc = resolveDishPhoto(name, category);
+  const [fallbackTier, setFallbackTier] = useState<'custom' | 'curated' | 'emoji'>(() =>
+    customSrc ? 'custom' : curatedSrc ? 'curated' : 'emoji'
+  );
 
-  if (resolvedSrc && !imgFailed) {
+  useEffect(() => {
+    setFallbackTier(customSrc ? 'custom' : curatedSrc ? 'curated' : 'emoji');
+  }, [customSrc, curatedSrc]);
+
+  const art = CATEGORY_ART[category] ?? { bg: '#EFEAE0', emoji: '🍽️' };
+  const activeSrc =
+    fallbackTier === 'custom' ? customSrc : fallbackTier === 'curated' ? curatedSrc : '';
+
+  if (activeSrc && fallbackTier !== 'emoji') {
     return (
       <img
-        src={resolvedSrc}
+        src={activeSrc}
         alt={name}
         loading={loading}
-        decoding="async"
+        decoding="sync"
         className={className}
-        onError={() => setImgFailed(true)}
+        onError={() => {
+          if (fallbackTier === 'custom' && curatedSrc && curatedSrc !== customSrc) {
+            setFallbackTier('curated');
+          } else {
+            setFallbackTier('emoji');
+          }
+        }}
       />
     );
   }

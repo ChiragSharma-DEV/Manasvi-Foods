@@ -27,6 +27,7 @@ const EnvSchema = z.object({
   PRINT_OUTPUT_DIR: z.string().default(path.join(MONOREPO_ROOT, 'print-output')).transform(resolveFromRoot),
   PRINT_POLL_INTERVAL_MS: z.coerce.number().int().min(100).default(1000),
   PRINT_BASE_BACKOFF_MS: z.coerce.number().int().min(100).default(2000),
+  BACKEND_URL: z.string().default('http://127.0.0.1:4000'),
   PRINT_AGENT_KEY: z.string().default('mf_pa_dev_key_1'),
   PRINT_AGENT_TENANT_ID: z.string().default(''),
 });

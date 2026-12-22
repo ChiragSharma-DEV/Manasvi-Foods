@@ -123,7 +123,7 @@ export class MenuService {
       ]
     );
     const created = await this.getItemById(id, tenantId);
-    realtimeBus.publish({ type: 'menu.updated', timestamp: now });
+    realtimeBus.publish({ type: 'menu.updated', tenantId, timestamp: now });
     return created;
   }
 
@@ -143,52 +143,66 @@ export class MenuService {
     },
     tenantId = DEFAULT_TENANT_ID
   ): Promise<MenuItemDto> {
-    const existing = await this.getItemById(id, tenantId);
     const now = nowIso();
-    const nextDailyLimit =
-      patch.dailyStockLimit !== undefined ? patch.dailyStockLimit : existing.dailyStockLimit;
-    let nextRemaining =
-      patch.remainingStock !== undefined ? patch.remainingStock : existing.remainingStock;
-    if (patch.dailyStockLimit !== undefined && patch.remainingStock === undefined) {
-      nextRemaining = patch.dailyStockLimit;
-    }
-    const nextAvailable =
-      nextRemaining !== null && nextRemaining <= 0
-        ? false
-        : patch.isAvailable !== undefined
-          ? patch.isAvailable
-          : existing.isAvailable;
-    const manuallyUnavailableSql =
-      patch.isAvailable !== undefined ? ', manually_unavailable = $14' : '';
-    const params: unknown[] = [
-      patch.name !== undefined ? patch.name.trim() : existing.name,
-      patch.description !== undefined ? patch.description.trim() : existing.description,
-      patch.category !== undefined ? patch.category.trim() : existing.category,
-      patch.pricePaise !== undefined ? patch.pricePaise : existing.pricePaise,
-      nextAvailable,
-      patch.isVeg !== undefined ? patch.isVeg : existing.isVeg,
-      nextDailyLimit,
-      nextRemaining,
-      patch.lowStockThreshold !== undefined ? patch.lowStockThreshold : existing.lowStockThreshold,
-      patch.imageUrl !== undefined ? patch.imageUrl.trim() : existing.imageUrl,
-      now,
-      id,
-      tenantId,
-    ];
-    if (patch.isAvailable !== undefined) {
-      params.push(!patch.isAvailable);
-    }
+    const updated = await this.db.withTenantTransaction(tenantId, async (tx) => {
+      const lockSql =
+        tx.dialect === 'postgres'
+          ? 'SELECT * FROM menu_items WHERE id = $1 AND tenant_id = $2 FOR UPDATE'
+          : 'SELECT * FROM menu_items WHERE id = $1 AND tenant_id = $2';
+      const res = await tx.query<MenuItemRow>(lockSql, [id, tenantId]);
+      if (res.rowCount === 0) {
+        throw new AppError(404, 'MENU_ITEM_NOT_FOUND', 'Menu item not found');
+      }
+      const existing = mapMenuRow(res.rows[0]);
+      const nextDailyLimit =
+        patch.dailyStockLimit !== undefined ? patch.dailyStockLimit : existing.dailyStockLimit;
+      let nextRemaining =
+        patch.remainingStock !== undefined ? patch.remainingStock : existing.remainingStock;
+      if (patch.dailyStockLimit !== undefined && patch.remainingStock === undefined) {
+        nextRemaining = patch.dailyStockLimit;
+      }
+      const nextAvailable =
+        nextRemaining !== null && nextRemaining <= 0
+          ? false
+          : patch.isAvailable !== undefined
+            ? patch.isAvailable
+            : existing.isAvailable;
+      const manuallyUnavailableSql =
+        patch.isAvailable !== undefined ? ', manually_unavailable = $14' : '';
+      const params: unknown[] = [
+        patch.name !== undefined ? patch.name.trim() : existing.name,
+        patch.description !== undefined ? patch.description.trim() : existing.description,
+        patch.category !== undefined ? patch.category.trim() : existing.category,
+        patch.pricePaise !== undefined ? patch.pricePaise : existing.pricePaise,
+        nextAvailable,
+        patch.isVeg !== undefined ? patch.isVeg : existing.isVeg,
+        nextDailyLimit,
+        nextRemaining,
+        patch.lowStockThreshold !== undefined ? patch.lowStockThreshold : existing.lowStockThreshold,
+        patch.imageUrl !== undefined ? patch.imageUrl.trim() : existing.imageUrl,
+        now,
+        id,
+        tenantId,
+      ];
+      if (patch.isAvailable !== undefined) {
+        params.push(!patch.isAvailable);
+      }
 
-    await this.db.execute(
-      `UPDATE menu_items
-       SET name = $1, description = $2, category = $3, price_paise = $4, is_available = $5,
-           is_veg = $6, daily_stock_limit = $7, remaining_stock = $8, low_stock_threshold = $9,
-           image_url = $10, updated_at = $11${manuallyUnavailableSql}
-       WHERE id = $12 AND tenant_id = $13`,
-      params
-    );
-    const updated = await this.getItemById(id, tenantId);
-    realtimeBus.publish({ type: 'menu.updated', timestamp: now });
+      await tx.execute(
+        `UPDATE menu_items
+         SET name = $1, description = $2, category = $3, price_paise = $4, is_available = $5,
+             is_veg = $6, daily_stock_limit = $7, remaining_stock = $8, low_stock_threshold = $9,
+             image_url = $10, updated_at = $11${manuallyUnavailableSql}
+         WHERE id = $12 AND tenant_id = $13`,
+        params
+      );
+      const afterRes = await tx.query<MenuItemRow>(
+        'SELECT * FROM menu_items WHERE id = $1 AND tenant_id = $2',
+        [id, tenantId]
+      );
+      return mapMenuRow(afterRes.rows[0]);
+    });
+    realtimeBus.publish({ type: 'menu.updated', tenantId, timestamp: now });
     return updated;
   }
 
@@ -200,7 +214,7 @@ export class MenuService {
        WHERE tenant_id = $4 AND daily_stock_limit IS NOT NULL`,
       [true, false, now, tenantId]
     );
-    realtimeBus.publish({ type: 'menu.updated', timestamp: now });
+    realtimeBus.publish({ type: 'menu.updated', tenantId, timestamp: now });
     return res.rowCount;
   }
 

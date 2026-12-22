@@ -4,8 +4,10 @@ import express, { Express } from 'express';
 import helmet from 'helmet';
 import { env } from './config/env.js';
 import { DbClient } from './db/client.js';
+import { DEFAULT_TENANT_ID } from './db/migrations/001_saas_multitenant.js';
 import { buildOpenApiSpec, renderDocsHtml } from './docs/openapi.js';
 import { AppError, errorHandler, requestIdMiddleware } from './middleware/error.js';
+import { ACCESS_COOKIE_NAME, requireAuth } from './middleware/auth.js';
 import { createApiRateLimiter, createAuthRateLimiter } from './middleware/rateLimit.js';
 import { resolveTenantMiddleware, TenantScopedRequest } from './middleware/tenant.js';
 import { MockNotificationAdapter, NotificationAdapter } from './notifications/notificationAdapter.js';
@@ -26,6 +28,7 @@ import { OrderService } from './services/orderService.js';
 import { StudentService } from './services/studentService.js';
 import { TenantService } from './services/tenantService.js';
 import { OrderUpdateEvent, realtimeBus } from './utils/events.js';
+import { verifyAuthToken } from './utils/crypto.js';
 import { logJson } from './utils/logger.js';
 
 export interface AppDependencies {
@@ -82,8 +85,12 @@ export function createApp(deps: AppDependencies): {
       .map((s) => s.trim())
       .filter(Boolean)
   );
+  // In local development only, allow private RFC1918 LAN origins (e.g. phone hotspot demos)
+  const devLanOriginRe =
+    /^http:\/\/(10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|localhost|127\.0\.0\.1):(5173|4173)$/;
 
   app.disable('x-powered-by');
+  app.set('trust proxy', 1);
   app.use(requestIdMiddleware);
 
   // Structured JSON access logging & basic metrics counter
@@ -95,7 +102,7 @@ export function createApp(deps: AppDependencies): {
       logJson('info', 'http_request', {
         requestId: req.requestId,
         method: req.method,
-        path: req.originalUrl,
+        path: req.originalUrl.replace(/([?&](?:accessToken|token|key|secret)=)[^&]+/gi, '$1[REDACTED]'),
         statusCode: res.statusCode,
         durationMs: Date.now() - start,
         tenantId: req.tenant?.id,
@@ -121,6 +128,10 @@ export function createApp(deps: AppDependencies): {
           callback(null, true);
           return;
         }
+        if (nodeEnv === 'development' && !deps.corsOrigins && devLanOriginRe.test(origin)) {
+          callback(null, true);
+          return;
+        }
         callback(new AppError(403, 'CORS_FORBIDDEN', `Origin ${origin} is not allowed by CORS policy`));
       },
       credentials: true,
@@ -133,11 +144,32 @@ export function createApp(deps: AppDependencies): {
     res.json({ status: 'alive', service: 'manasvi-foods-backend', uptimeSeconds: Math.floor((Date.now() - startedAtMs) / 1000) });
   });
 
-  app.get('/api/openapi.json', (_req, res) => {
+  app.get('/api/openapi.json', (req, res, next) => {
+    if (nodeEnv === 'production') {
+      requireAuth(['OWNER', 'MANAGER', 'SUPER_ADMIN'])(req, res, (err?: unknown) => {
+        if (err) {
+          next(err);
+          return;
+        }
+        res.json(buildOpenApiSpec());
+      });
+      return;
+    }
     res.json(buildOpenApiSpec());
   });
 
-  app.get('/api/docs', (_req, res) => {
+  app.get('/api/docs', (req, res, next) => {
+    if (nodeEnv === 'production') {
+      requireAuth(['OWNER', 'MANAGER', 'SUPER_ADMIN'])(req, res, (err?: unknown) => {
+        if (err) {
+          next(err);
+          return;
+        }
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        res.send(renderDocsHtml());
+      });
+      return;
+    }
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.send(renderDocsHtml());
   });
@@ -147,11 +179,25 @@ export function createApp(deps: AppDependencies): {
       await deps.db.query('SELECT 1');
       res.json({ status: 'ready', dbDialect: deps.db.dialect });
     } catch (err) {
-      res.status(503).json({ status: 'not_ready', error: err instanceof Error ? err.message : 'DB unavailable' });
+      res.status(503).json({
+        status: 'not_ready',
+        error: nodeEnv === 'production' ? 'Database unavailable' : err instanceof Error ? err.message : 'DB unavailable',
+      });
     }
   });
 
-  app.get('/metrics', async (req, res) => {
+  app.get('/metrics', async (req, res, next) => {
+    if (nodeEnv === 'production') {
+      let authorized = false;
+      requireAuth(['OWNER', 'MANAGER', 'SUPER_ADMIN'])(req, res, (err?: unknown) => {
+        if (err) {
+          next(err);
+          return;
+        }
+        authorized = true;
+      });
+      if (!authorized) return;
+    }
     try {
       const [ordersRes, pendingJobsRes, failedJobsRes] = await Promise.all([
         deps.db.query<{ cnt: string | number }>("SELECT COUNT(*) AS cnt FROM orders WHERE status != 'PENDING_PAYMENT'"),
@@ -199,7 +245,10 @@ export function createApp(deps: AppDependencies): {
         ].join('\n')
       );
     } catch (err) {
-      res.status(500).json({ error: 'METRICS_ERROR', message: (err as Error).message });
+      res.status(500).json({
+        error: 'METRICS_ERROR',
+        message: nodeEnv === 'production' ? 'Metrics unavailable' : (err as Error).message,
+      });
     }
   });
 
@@ -243,14 +292,34 @@ export function createApp(deps: AppDependencies): {
     });
   });
 
-  // SSE stream for live order & queue updates
-  app.get('/api/events', (req, res) => {
+  // SSE stream for live order & queue updates (tenant-scoped)
+  app.get('/api/events', (req: TenantScopedRequest, res) => {
+    const tenantId = req.tenant?.id ?? DEFAULT_TENANT_ID;
+    let isStaff = false;
+    const authHeader = req.headers.authorization;
+    const rawToken =
+      authHeader && authHeader.startsWith('Bearer ')
+        ? authHeader.slice('Bearer '.length).trim()
+        : (req.cookies?.[ACCESS_COOKIE_NAME] as string | undefined);
+    if (rawToken) {
+      try {
+        const staffPayload = verifyAuthToken(rawToken);
+        isStaff =
+          staffPayload.tenantId === tenantId &&
+          ['STAFF', 'MANAGER', 'OWNER', 'SUPER_ADMIN'].includes(staffPayload.role);
+      } catch {
+        isStaff = false;
+      }
+    }
+
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache');
     res.setHeader('Connection', 'keep-alive');
     res.flushHeaders?.();
 
     const onEvent = (event: OrderUpdateEvent) => {
+      if (event.tenantId !== tenantId) return;
+      if (event.type === 'print_job.updated' && !isStaff) return;
       res.write(`data: ${JSON.stringify(event)}\n\n`);
     };
 
@@ -270,7 +339,7 @@ export function createApp(deps: AppDependencies): {
   app.use('/api/auth', createAuthRouter(deps.db, auditService, authLimiter, nodeEnv));
   app.use('/api/student', createStudentRouter(studentService, orderService, authLimiter, nodeEnv));
   app.use('/api/menu', createMenuRouter(menuService, auditService));
-  app.use('/api/orders', createOrdersRouter(orderService, auditService));
+  app.use('/api/orders', createOrdersRouter(orderService, auditService, nodeEnv));
   app.use('/api/staff', createStaffRouter(orderService, auditService, tenantService));
 
   app.use(errorHandler);

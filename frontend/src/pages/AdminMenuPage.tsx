@@ -267,12 +267,7 @@ export function AdminMenuPage({ token, user }: { token: string; user: AuthUser }
 
   const downloadCsv = async () => {
     try {
-      const res = await fetch(`/api/staff/reports/export.csv?range=${reportRange}`, {
-        headers: { Authorization: `Bearer ${token}` },
-        credentials: 'include',
-      });
-      if (!res.ok) throw new Error('Failed to export CSV');
-      const blob = await res.blob();
+      const blob = await api.exportSalesCsv(token, reportRange);
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;

@@ -1,7 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api, formatRupees } from '../api';
-import { Badge, Button, EmptyState, FoodThumb, Modal, Skeleton, Toast } from '../components/ui';
-import { HERO_EDITORIAL_SLIDES, resolveDishPhoto } from '../data/dishMedia';
+import { CheckoutModal } from '../components/order/CheckoutModal';
+import { DishDetailModal } from '../components/order/DishDetailModal';
+import { EditorialHero } from '../components/order/EditorialHero';
+import { FeaturedShowcase } from '../components/order/FeaturedShowcase';
+import { StudentOtpModal } from '../components/order/StudentOtpModal';
+import { Badge, Button, EmptyState, FoodThumb, Skeleton, Toast } from '../components/ui';
 import { useI18n } from '../i18n/translations';
 import { MenuItem, Order, PickupSlot, StudentProfile } from '../types';
 
@@ -51,18 +55,6 @@ export function StudentOrderPage({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  // Editorial Hero & Showcase Interaction State
-  const [activeHeroIdx, setActiveHeroIdx] = useState(0);
-  const [railTab, setRailTab] = useState<'overview' | 'ingredients'>('overview');
-  const [autoCycle, setAutoCycle] = useState(() => {
-    if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
-      return false;
-    }
-    return true;
-  });
-  const [heroHovered, setHeroHovered] = useState(false);
-
-  // Menu Filter & Cart State
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [search, setSearch] = useState('');
   const [vegOnly, setVegOnly] = useState(false);
@@ -83,24 +75,8 @@ export function StudentOrderPage({
   const [pendingOrder, setPendingOrder] = useState<Order | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
-
-  // Student OTP Login State
   const [otpOpen, setOtpOpen] = useState(false);
-  const [otpPhone, setOtpPhone] = useState('');
-  const [otpName, setOtpName] = useState('');
-  const [otpCode, setOtpCode] = useState('');
-  const [otpSent, setOtpSent] = useState(false);
-  const [devOtpHint, setDevOtpHint] = useState<string | null>(null);
-  const [otpError, setOtpError] = useState<string | null>(null);
   const [pastOrders, setPastOrders] = useState<Order[]>([]);
-
-  useEffect(() => {
-    if (!autoCycle || heroHovered) return;
-    const timer = setInterval(() => {
-      setActiveHeroIdx((prev) => (prev + 1) % HERO_EDITORIAL_SLIDES.length);
-    }, 5500);
-    return () => clearInterval(timer);
-  }, [autoCycle, heroHovered]);
 
   useEffect(() => {
     if (student) {
@@ -167,18 +143,6 @@ export function StudentOrderPage({
     });
   }, [menu, selectedCategory, vegOnly, favoritesOnly, favorites, search]);
 
-  const activeSlide = HERO_EDITORIAL_SLIDES[activeHeroIdx];
-
-  const findMenuMatch = (name: string): MenuItem | undefined => {
-    const needle = name.toLowerCase();
-    return menu.find((m) => m.name.toLowerCase().includes(needle));
-  };
-
-  const activeHeroItem = useMemo(
-    () => findMenuMatch(activeSlide.matchName) ?? menu[activeHeroIdx % Math.max(1, menu.length)],
-    [menu, activeSlide.matchName, activeHeroIdx]
-  );
-
   const toggleFavorite = (id: string) => {
     setFavorites((prev) => {
       const next = { ...prev, [id]: !prev[id] };
@@ -217,33 +181,6 @@ export function StudentOrderPage({
 
   const scrollToSection = (id: string) => {
     document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  };
-
-  const handleRequestOtp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setOtpError(null);
-    try {
-      const res = await api.requestStudentOtp(otpPhone);
-      setOtpSent(true);
-      setDevOtpHint(res.devOtp ?? null);
-    } catch (err) {
-      setOtpError((err as Error).message);
-    }
-  };
-
-  const handleVerifyOtp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setOtpError(null);
-    try {
-      const res = await api.verifyStudentOtp(otpPhone, otpCode, otpName || undefined);
-      onStudentLoggedIn(res.student, res.token);
-      setOtpOpen(false);
-      setOtpSent(false);
-      setOtpCode('');
-      setDevOtpHint(null);
-    } catch (err) {
-      setOtpError((err as Error).message);
-    }
   };
 
   const handleReorder = (ord: Order) => {
@@ -345,327 +282,29 @@ export function StudentOrderPage({
     }
   };
 
-  const heroImageSrc = activeHeroItem
-    ? resolveDishPhoto(activeHeroItem.name, activeHeroItem.category, activeHeroItem.imageUrl)
-    : activeSlide.image;
-
-  const isHeroItemOut = activeHeroItem
-    ? !activeHeroItem.isAvailable ||
-      (activeHeroItem.remainingStock !== null && activeHeroItem.remainingStock <= 0)
-    : false;
-
   return (
     <div>
-      {/* ====================================================================
-          SECTION 1: IMMERSIVE IMAGE-LED EDITORIAL HERO
-          ==================================================================== */}
-      <section
-        className={`editorial-hero ${cartSummary.count > 0 ? 'has-cart' : ''}`}
-        aria-label="Featured dishes"
-        onMouseEnter={() => setHeroHovered(true)}
-        onMouseLeave={() => setHeroHovered(false)}
-      >
-        <div className="hero-ribbon-wrap" aria-hidden="true">
-          <svg
-            className="hero-ribbon-svg"
-            viewBox="0 0 1440 760"
-            preserveAspectRatio="none"
-            fill="none"
-          >
-            <path
-              className="hero-ribbon-path"
-              d="M-120,620 C240,560 440,220 790,190 C1120,160 1280,30 1560,-40 L1560,180 C1280,250 1120,380 790,410 C450,440 240,730 -120,760 Z"
-              fill={activeSlide.ribbonColor}
-            />
-          </svg>
-        </div>
+      <EditorialHero
+        canteenName={canteenName}
+        menu={menu}
+        hasCartItems={cartSummary.count > 0}
+        waitEstimate={waitEstimate}
+        student={student}
+        onAddToCart={(item) => updateQty(item, 1)}
+        onInspectDish={setDetailItem}
+        onOpenOtp={() => setOtpOpen(true)}
+        onStudentLogout={onStudentLogout}
+        onScrollToSection={scrollToSection}
+      />
 
-        <div className="editorial-container" style={{ margin: 'auto' }}>
-          <div className="hero-grid">
-            {/* Left/Center Stage: Giant Circular Plate + Oversized Stacked Title */}
-            <div className="hero-stage">
-              <div key={`plate-${activeSlide.indexLabel}`} className="hero-plate-frame">
-                <img
-                  src={heroImageSrc}
-                  alt={activeHeroItem?.name ?? activeSlide.shortLabel}
-                  className="hero-plate-img"
-                  loading="eager"
-                  decoding="async"
-                />
-              </div>
+      <FeaturedShowcase
+        menu={menu}
+        onAddToCart={(item) => updateQty(item, 1)}
+        onInspectDish={setDetailItem}
+        onScrollToMenu={() => scrollToSection('daily-menu')}
+      />
 
-              <div key={`title-${activeSlide.indexLabel}`} className="hero-title-group">
-                <div className="hero-eyebrow">{activeSlide.eyebrow}</div>
-                <h1 className="hero-display-title">
-                  <span>{activeSlide.titleLine1}</span>
-                  <span>{activeSlide.titleLine2}</span>
-                </h1>
-
-                <div className="hero-actions-row">
-                  {activeHeroItem ? (
-                    <button
-                      type="button"
-                      className="hero-inline-cta"
-                      disabled={isHeroItemOut}
-                      onClick={() => updateQty(activeHeroItem, 1)}
-                    >
-                      {isHeroItemOut
-                        ? t('soldOut')
-                        : `+ Add to tray — ${formatRupees(activeHeroItem.pricePaise)}`}
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      className="hero-inline-cta"
-                      onClick={() => scrollToSection('daily-menu')}
-                    >
-                      Explore full menu
-                    </button>
-                  )}
-
-                  {activeHeroItem && (
-                    <button
-                      type="button"
-                      className="hero-inline-link"
-                      onClick={() => setDetailItem(activeHeroItem)}
-                    >
-                      Explore dish ↗
-                    </button>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            {/* Right Editorial Info Rail */}
-            <aside className="hero-rail" aria-label="Dish story and live kitchen status">
-              <div className="hero-rail-tabs" role="tablist" aria-label="Dish details">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={railTab === 'overview'}
-                  className={`hero-rail-tab ${railTab === 'overview' ? 'active' : ''}`}
-                  onClick={() => setRailTab('overview')}
-                >
-                  Overview
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={railTab === 'ingredients'}
-                  className={`hero-rail-tab ${railTab === 'ingredients' ? 'active' : ''}`}
-                  onClick={() => setRailTab('ingredients')}
-                >
-                  Ingredients
-                </button>
-              </div>
-
-              <div className="hero-rail-badge-row">
-                <span
-                  className="hero-index-pill"
-                  style={{ backgroundColor: activeSlide.badgeBg }}
-                >
-                  {activeSlide.indexLabel}
-                </span>
-                <div>
-                  <div className="hero-rail-kicker">{activeSlide.badgeTag}</div>
-                  <div style={{ fontSize: '0.78rem', color: 'var(--muted)' }}>
-                    {activeSlide.prepNote}
-                  </div>
-                </div>
-              </div>
-
-              <h2 className="hero-rail-heading">{activeSlide.editorialHeading}</h2>
-              <p className="hero-rail-copy">
-                {railTab === 'overview' ? activeSlide.overviewText : activeSlide.ingredientsText}
-              </p>
-
-              <div className="hero-rail-meta">
-                <span>
-                  {waitEstimate
-                    ? `Kitchen: ~${waitEstimate.estimatedWaitMinutes} min · ${waitEstimate.activeOrders} active`
-                    : `${canteenName} · Fresh counter`}
-                </span>
-                {student ? (
-                  <button
-                    type="button"
-                    className="hero-inline-link"
-                    onClick={onStudentLogout}
-                    style={{ fontSize: '0.78rem' }}
-                  >
-                    Hi {student.name.split(' ')[0]} · {t('signOut')}
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    className="hero-inline-link"
-                    onClick={() => setOtpOpen(true)}
-                    style={{ fontSize: '0.78rem' }}
-                  >
-                    {t('studentSignIn')}
-                  </button>
-                )}
-              </div>
-            </aside>
-          </div>
-        </div>
-
-        {/* Bottom Thumbnail Selector Dock + Scroll Cue */}
-        <div className="editorial-container hero-dock">
-          <div className="hero-thumbs-row" role="tablist" aria-label="Select featured dish">
-            {HERO_EDITORIAL_SLIDES.map((slide, idx) => {
-              const matched = findMenuMatch(slide.matchName);
-              const thumbSrc = matched
-                ? resolveDishPhoto(matched.name, matched.category, matched.imageUrl)
-                : slide.image;
-              const isActive = idx === activeHeroIdx;
-              return (
-                <button
-                  key={slide.indexLabel}
-                  type="button"
-                  role="tab"
-                  aria-selected={isActive}
-                  className={`hero-thumb-btn ${isActive ? 'active' : ''}`}
-                  onClick={() => {
-                    setActiveHeroIdx(idx);
-                    setAutoCycle(false);
-                  }}
-                >
-                  <span className="hero-thumb-circle">
-                    <img src={thumbSrc} alt="" loading="eager" decoding="async" />
-                  </span>
-                  <span className="hero-thumb-label">{slide.shortLabel}</span>
-                </button>
-              );
-            })}
-            <button
-              type="button"
-              className="hero-cycle-btn"
-              aria-label={autoCycle ? 'Pause dish rotation' : 'Play dish rotation'}
-              title={autoCycle ? 'Pause rotation' : 'Resume rotation'}
-              onClick={() => setAutoCycle((c) => !c)}
-            >
-              {autoCycle ? '⏸' : '▶'}
-            </button>
-          </div>
-
-          <div className="hero-bottom-bar">
-            <button
-              type="button"
-              className="hero-inline-link"
-              onClick={() => scrollToSection('daily-menu')}
-              style={{ borderBottom: 'none', padding: 0 }}
-            >
-              Our menu ↓
-            </button>
-            <span>Fresh campus plates · Instant UPI &amp; token coupons</span>
-            <button
-              type="button"
-              className="hero-inline-link"
-              onClick={() => scrollToSection('showcase-favorites')}
-              aria-label="Scroll to favourites"
-              style={{ borderBottom: 'none', padding: 0 }}
-            >
-              ↓
-            </button>
-          </div>
-        </div>
-      </section>
-
-      {/* ====================================================================
-          SECTION 2: "Find your new favourite." SHOWCASE (Alternating Cream)
-          ==================================================================== */}
-      <section
-        id="showcase-favorites"
-        className="editorial-showcase"
-        aria-label="Signature favourites"
-      >
-        <div className="editorial-container">
-          <div className="editorial-meta-bar">
-            <span>From our kitchen, with love</span>
-            <span>01 — 04</span>
-          </div>
-
-          <div className="editorial-split-head">
-            <h2 className="editorial-h2">
-              Find your
-              <span className="editorial-serif-italic">new favourite.</span>
-            </h2>
-            <p className="editorial-intro-copy">
-              Our campus favourites. A little taste of home. Four plates worth slowing down for between classes.
-            </p>
-          </div>
-
-          <div className="showcase-grid">
-            {HERO_EDITORIAL_SLIDES.map((slide) => {
-              const matched = findMenuMatch(slide.matchName);
-              const imgSrc = matched
-                ? resolveDishPhoto(matched.name, matched.category, matched.imageUrl)
-                : slide.image;
-              const isOut = matched
-                ? !matched.isAvailable ||
-                  (matched.remainingStock !== null && matched.remainingStock <= 0)
-                : false;
-
-              return (
-                <article key={slide.indexLabel} className="showcase-item">
-                  <button
-                    type="button"
-                    className="showcase-plate-link"
-                    aria-label={`Inspect ${matched?.name ?? slide.shortLabel}`}
-                    onClick={() => {
-                      if (matched) {
-                        setDetailItem(matched);
-                      } else {
-                        scrollToSection('daily-menu');
-                      }
-                    }}
-                  >
-                    <img src={imgSrc} alt={matched?.name ?? slide.shortLabel} loading="lazy" decoding="async" />
-                  </button>
-
-                  <div className="showcase-caption">
-                    <span className="showcase-index">{slide.indexLabel} —</span>
-                    <div className="showcase-title-row">
-                      <h3 className="showcase-dish-name">{matched?.name ?? slide.shortLabel}</h3>
-                      {matched && (
-                        <strong style={{ fontSize: '0.92rem' }}>
-                          {formatRupees(matched.pricePaise)}
-                        </strong>
-                      )}
-                    </div>
-                    <div className="showcase-actions">
-                      <button
-                        type="button"
-                        className="hero-inline-link"
-                        style={{ fontSize: '0.8rem' }}
-                        onClick={() => {
-                          if (matched) setDetailItem(matched);
-                        }}
-                      >
-                        Discover the dish ↗
-                      </button>
-                      {matched && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          disabled={isOut}
-                          onClick={() => updateQty(matched, 1)}
-                        >
-                          {isOut ? t('soldOut') : t('add')}
-                        </Button>
-                      )}
-                    </div>
-                  </div>
-                </article>
-              );
-            })}
-          </div>
-        </div>
-      </section>
-
-      {/* ====================================================================
-          SECTION 3: FULL INTERACTIVE COUNTER MENU (Preserved Ordering Engine)
-          ==================================================================== */}
+      {/* Full Interactive Counter Menu */}
       <section id="daily-menu" className="editorial-menu-section" aria-label="Full canteen menu">
         <div className="editorial-container">
           <div className="editorial-meta-bar">
@@ -934,9 +573,7 @@ export function StudentOrderPage({
         </div>
       </section>
 
-      {/* ====================================================================
-          SECTION 4: CLOSING BRAND PHILOSOPHY & MINIMAL FOOTER
-          ==================================================================== */}
+      {/* Closing Brand Philosophy & Minimal Footer */}
       <section className="editorial-philosophy" aria-label="Our culinary philosophy">
         <div className="philosophy-inner">
           <div className="hero-eyebrow" style={{ marginBottom: 14 }}>
@@ -974,9 +611,6 @@ export function StudentOrderPage({
         </footer>
       </section>
 
-      {/* ====================================================================
-          STICKY FLOATING CART PILL BAR & PRESERVED MODALS
-          ==================================================================== */}
       {cartSummary.count > 0 && (
         <div className="sticky-cart-bar">
           <div>
@@ -998,264 +632,49 @@ export function StudentOrderPage({
         </div>
       )}
 
-      <Modal
-        open={Boolean(detailItem)}
-        title={detailItem?.name ?? 'Dish Details'}
+      <DishDetailModal
+        item={detailItem}
+        canteenName={canteenName}
+        cartQty={detailItem ? (cart[detailItem.id] ?? 0) : 0}
+        estimatedWaitMinutes={waitEstimate?.estimatedWaitMinutes ?? 5}
         onClose={() => setDetailItem(null)}
-      >
-        {detailItem && (
-          <div className="stack">
-            <div className="dish-media-wrap" style={{ height: 210, cursor: 'default' }}>
-              <FoodThumb
-                name={detailItem.name}
-                category={detailItem.category}
-                imageUrl={detailItem.imageUrl}
-              />
-            </div>
+        onFilterCategory={(cat) => {
+          setSelectedCategory(cat);
+          scrollToSection('daily-menu');
+        }}
+        onUpdateQty={updateQty}
+      />
 
-            <div className="vendor-banner">
-              <div>
-                <div style={{ fontWeight: 700, fontSize: '0.95rem' }}>{canteenName}</div>
-                <div className="muted" style={{ fontSize: '0.8rem' }}>
-                  {detailItem.category} • Fresh Canteen Kitchen
-                </div>
-              </div>
-              <Button
-                size="sm"
-                onClick={() => {
-                  setSelectedCategory(detailItem.category);
-                  setDetailItem(null);
-                  scrollToSection('daily-menu');
-                }}
-              >
-                View
-              </Button>
-            </div>
+      <StudentOtpModal
+        open={otpOpen}
+        onClose={() => setOtpOpen(false)}
+        onLoggedIn={onStudentLoggedIn}
+      />
 
-            <div className="detail-stat-grid">
-              <div className="detail-stat-tile active">
-                <span>🔥</span>
-                <strong>Freshly Made</strong>
-              </div>
-              <div className="detail-stat-tile">
-                <span>⏱</span>
-                <strong>~{waitEstimate?.estimatedWaitMinutes ?? 5} min</strong>
-              </div>
-              <div className="detail-stat-tile">
-                <span>{detailItem.isVeg ? '🌿' : '🍗'}</span>
-                <strong>{detailItem.isVeg ? 'Pure Veg' : 'Non-Veg'}</strong>
-              </div>
-              <div className="detail-stat-tile">
-                <span>♥</span>
-                <strong>
-                  {detailItem.remainingStock !== null
-                    ? `${detailItem.remainingStock} left`
-                    : 'In Stock'}
-                </strong>
-              </div>
-            </div>
-
-            <div>
-              <h4 style={{ margin: '0 0 4px', fontSize: '0.95rem' }}>Description</h4>
-              <p className="muted" style={{ margin: 0, lineHeight: 1.5 }}>
-                {detailItem.description ||
-                  `Freshly prepared ${detailItem.name} from ${canteenName}'s ${detailItem.category} counter.`}
-              </p>
-            </div>
-
-            <div className="row" style={{ marginTop: 6 }}>
-              <div className="qty-control">
-                <button
-                  type="button"
-                  className="qty-btn"
-                  aria-label={`Decrease ${detailItem.name} quantity`}
-                  onClick={() => updateQty(detailItem, -1)}
-                  disabled={(cart[detailItem.id] ?? 0) === 0}
-                >
-                  −
-                </button>
-                <strong style={{ minWidth: 24, textAlign: 'center' }}>
-                  {String(cart[detailItem.id] ?? 0).padStart(2, '0')}
-                </strong>
-                <button
-                  type="button"
-                  className="qty-btn qty-btn-plus"
-                  aria-label={`Increase ${detailItem.name} quantity`}
-                  onClick={() => updateQty(detailItem, 1)}
-                  disabled={
-                    !detailItem.isAvailable ||
-                    (detailItem.remainingStock !== null && detailItem.remainingStock <= 0)
-                  }
-                >
-                  +
-                </button>
-              </div>
-
-              <Button
-                style={{ flex: 1 }}
-                disabled={
-                  !detailItem.isAvailable ||
-                  (detailItem.remainingStock !== null && detailItem.remainingStock <= 0)
-                }
-                onClick={() => {
-                  if ((cart[detailItem.id] ?? 0) === 0) {
-                    updateQty(detailItem, 1);
-                  }
-                  setDetailItem(null);
-                }}
-              >
-                {(cart[detailItem.id] ?? 0) > 0
-                  ? `Done • ${formatRupees(detailItem.pricePaise * (cart[detailItem.id] ?? 1))}`
-                  : `Add to cart • ${formatRupees(detailItem.pricePaise)}`}
-              </Button>
-            </div>
-          </div>
-        )}
-      </Modal>
-
-      <Modal open={otpOpen} title={t('studentSignIn')} onClose={() => setOtpOpen(false)}>
-        {otpError && <Toast type="error" message={otpError} />}
-        {!otpSent ? (
-          <form className="stack" onSubmit={handleRequestOtp}>
-            <div>
-              <label className="label">Mobile Number (10 digits)</label>
-              <input
-                className="input"
-                required
-                placeholder="9876543210"
-                value={otpPhone}
-                onChange={(e) => setOtpPhone(e.target.value)}
-              />
-            </div>
-            <div>
-              <label className="label">{t('yourName')}</label>
-              <input
-                className="input"
-                placeholder="e.g. Aarav Sharma"
-                value={otpName}
-                onChange={(e) => setOtpName(e.target.value)}
-              />
-            </div>
-            <Button type="submit">Send OTP</Button>
-          </form>
-        ) : (
-          <form className="stack" onSubmit={handleVerifyOtp}>
-            {devOtpHint && (
-              <Toast type="info" message={`Mock SMS OTP (dev/demo): ${devOtpHint}`} />
-            )}
-            <div>
-              <label className="label">Enter 6-digit OTP</label>
-              <input
-                className="input"
-                required
-                placeholder="123456"
-                value={otpCode}
-                onChange={(e) => setOtpCode(e.target.value)}
-              />
-            </div>
-            <Button variant="green" type="submit">
-              Verify &amp; Sign In
-            </Button>
-          </form>
-        )}
-      </Modal>
-
-      <Modal
+      <CheckoutModal
         open={checkoutOpen}
-        title={pendingOrder ? 'Mock UPI Payment' : t('confirmOrder')}
-        disableClose={submitting}
+        pendingOrder={pendingOrder}
+        allowMockPayment={allowMockPayment}
+        submitting={submitting}
+        checkoutError={checkoutError}
+        cartItems={cartSummary.items}
+        totalPaise={cartSummary.totalPaise}
+        slots={slots}
+        selectedSlotId={selectedSlotId}
+        estimatedWaitMinutes={waitEstimate?.estimatedWaitMinutes ?? 4}
+        studentName={studentName}
+        studentPhone={studentPhone}
+        onSelectSlot={setSelectedSlotId}
+        onChangeName={setStudentName}
+        onChangePhone={setStudentPhone}
+        onSubmitOrder={handleCreateOrder}
+        onMockPaySuccess={handleMockPaySuccess}
+        onCancelPending={() => {
+          setPendingOrder(null);
+          setCheckoutOpen(false);
+        }}
         onClose={() => setCheckoutOpen(false)}
-      >
-        {checkoutError && <Toast type="error" message={checkoutError} />}
-        {!pendingOrder ? (
-          <form className="stack" onSubmit={handleCreateOrder}>
-            <div className="card" style={{ background: 'var(--surface-alt)' }}>
-              {cartSummary.items.map(({ item, qty }) => (
-                <div key={item.id} className="row" style={{ padding: '4px 0' }}>
-                  <span>
-                    {qty}× {item.name}
-                  </span>
-                  <strong>{formatRupees(item.pricePaise * qty)}</strong>
-                </div>
-              ))}
-              <hr style={{ border: 'none', borderTop: '1px dashed var(--border)', margin: '8px 0' }} />
-              <div className="row">
-                <strong>Total (server-verified)</strong>
-                <strong>{formatRupees(cartSummary.totalPaise)}</strong>
-              </div>
-            </div>
-
-            <div>
-              <label className="label">{t('pickupSlotLabel')}</label>
-              <select
-                className="select"
-                value={selectedSlotId}
-                onChange={(e) => setSelectedSlotId(e.target.value)}
-              >
-                <option value="">
-                  Immediate / Counter Queue (~{waitEstimate?.estimatedWaitMinutes ?? 4} min)
-                </option>
-                {slots.map((slot) => (
-                  <option key={slot.id} value={slot.id} disabled={slot.remainingCapacity <= 0}>
-                    {slot.label} ({slot.remainingCapacity > 0 ? `${slot.remainingCapacity} left` : 'FULL'})
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="label">{t('yourName')}</label>
-              <input
-                className="input"
-                required
-                placeholder="e.g. Aarav Sharma"
-                value={studentName}
-                onChange={(e) => setStudentName(e.target.value)}
-              />
-            </div>
-
-            <div>
-              <label className="label">{t('phoneLabel')}</label>
-              <input
-                className="input"
-                placeholder="e.g. 9876543210"
-                value={studentPhone}
-                onChange={(e) => setStudentPhone(e.target.value)}
-              />
-            </div>
-
-            <Button type="submit" loading={submitting}>
-              {submitting ? 'Creating Order…' : `${t('proceedToPay')} ${formatRupees(cartSummary.totalPaise)}`}
-            </Button>
-          </form>
-        ) : allowMockPayment ? (
-          <div className="stack">
-            <Toast type="info" message={`Test Mode (Mock Payment Provider). Order ID: ${pendingOrder.id.slice(0, 8)}`} />
-            <div className="card" style={{ background: 'var(--surface-alt)', textAlign: 'center' }}>
-              <div className="muted">Amount Payable via UPI</div>
-              <div style={{ fontSize: '2rem', fontWeight: 900 }}>
-                {formatRupees(pendingOrder.totalPaise)}
-              </div>
-              <div className="muted">Gateway Order: {pendingOrder.payment?.gatewayOrderId}</div>
-            </div>
-            <Button variant="green" loading={submitting} onClick={handleMockPaySuccess}>
-              {submitting ? 'Confirming Payment…' : 'Simulate UPI Payment Success'}
-            </Button>
-            <Button
-              variant="outline"
-              disabled={submitting}
-              onClick={() => {
-                setPendingOrder(null);
-                setCheckoutOpen(false);
-              }}
-            >
-              Cancel
-            </Button>
-          </div>
-        ) : (
-          <Toast type="error" message="Simulated payments are disabled in production. Please use Razorpay checkout." />
-        )}
-      </Modal>
+      />
     </div>
   );
 }
