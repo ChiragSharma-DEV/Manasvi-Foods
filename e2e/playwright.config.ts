@@ -2,6 +2,13 @@ import path from 'node:path';
 import { defineConfig } from '@playwright/test';
 
 const ROOT_DIR = path.resolve(process.cwd());
+const JAVA_BACKEND_DIR = path.join(ROOT_DIR, 'backend-java');
+const IS_WIN = process.platform === 'win32';
+const JAVA_BIN = process.env.JAVA_HOME
+  ? `"${path.join(process.env.JAVA_HOME, 'bin', IS_WIN ? 'java.exe' : 'java')}"`
+  : IS_WIN
+    ? '"C:\\Program Files\\Java\\jdk-26.0.1\\bin\\java.exe"'
+    : 'java';
 
 export default defineConfig({
   testDir: './tests',
@@ -16,16 +23,16 @@ export default defineConfig({
   },
   webServer: [
     {
-      command: 'npm --workspace=backend run dev',
-      cwd: ROOT_DIR,
+      command: `${JAVA_BIN} -jar target/canteen-backend-2.0.0.jar`,
+      cwd: JAVA_BACKEND_DIR,
       url: 'http://127.0.0.1:4005/readyz',
       reuseExistingServer: false,
-      timeout: 30000,
+      timeout: 60000,
       env: {
         PORT: '4005',
         NODE_ENV: 'test',
         DB_CLIENT: 'sqlite',
-        SQLITE_PATH: './data/e2e_playwright.db',
+        SQLITE_PATH: path.join(ROOT_DIR, 'data', 'e2e_playwright.db'),
         CORS_ORIGIN: 'http://127.0.0.1:5175',
         PAYMENT_PROVIDER: 'mock',
         RATE_LIMIT_MAX: '2000',

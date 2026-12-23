@@ -8,13 +8,12 @@ databases:
 services:
   - type: web
     name: manasvi-foods-api
-    runtime: node
+    runtime: docker
     plan: free
     region: singapore
     branch: main
-    rootDir: backend
-    buildCommand: npm install --include=dev && npm run build
-    startCommand: npm start
+    rootDir: backend-java
+    dockerfilePath: ./Dockerfile
     healthCheckPath: /api/health
     envVars:
       - key: NODE_ENV

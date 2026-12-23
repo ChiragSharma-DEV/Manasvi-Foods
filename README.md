@@ -6,12 +6,12 @@
 
 ## Architecture
 
-- **`/backend`**: Node.js + Express + TypeScript REST & SSE API.
-  - PostgreSQL (`pg`) primary database with Row-Level Security (`FORCE ROW LEVEL SECURITY`) + versioned SQL migrations (`npm run migrate`) + automatic SQLite WAL fallback for local zero-Docker dev.
-  - Pluggable adapters: `PaymentAdapter` (`MockPaymentAdapter` in dev/test, `RazorpayPaymentAdapter` with HMAC webhook + refund support in production), `OtpAdapter` (`MockOtpAdapter`), `NotificationAdapter` (`MockNotificationAdapter`).
-  - Observability: structured JSON logs with `X-Request-Id`, `/healthz`, `/readyz`, `/metrics` (Prometheus & JSON), and OpenAPI 3.0 docs at `/api/docs`.
+- **`/backend-java`**: Java (Spring Boot 3.4.5, Maven Wrapper) REST & SSE API.
+  - PostgreSQL (`JdbcTemplate` + `TransactionTemplate`) primary database with Row-Level Security (`db/postgres-schema.sql`, `db/postgres-rls.sql`) + automatic SQLite WAL fallback (`db/sqlite-schema.sql`) for local zero-Docker dev.
+  - Pluggable adapters: `PaymentAdapter` (`MOCK` in dev/test, `RAZORPAY` with HMAC webhook + refund support in production), `OtpAdapter`, and `NotificationAdapter`.
+  - Observability: `/healthz`, `/readyz`, `/metrics` (Prometheus & JSON), and OpenAPI 3.0 docs at `/api/docs`.
 - **`/print-agent`**: Dedicated background worker polling `print_jobs` (`FOR UPDATE SKIP LOCKED` on Postgres) with exponential backoff retries, heartbeat reporting, and `MockPrinterDriver` (ASCII + HTML + PDF) or `NetworkEscPosDriver` (TCP port 9100 for 58mm/80mm thermal printers).
-- **`/frontend`**: Installable React 19 + Vite PWA with warm Saffron/Amber & Forest Green design system, dark mode, English + Hindi (`en`/`hi`) i18n, `/display` TV token board, Staff Kanban counter UI, and Owner Analytics & GST Reports console.
+- **`/frontend`**: Installable React 19 + Vite PWA with warm editorial design system, dark mode, English + Hindi (`en`/`hi`) i18n, `/display` TV token board, Staff Kanban counter UI, and Owner Analytics & GST Reports console.
 
 ---
 
@@ -62,20 +62,23 @@ docker compose up --build
 - **API Docs (OpenAPI / Swagger):** http://localhost:4000/api/docs
 - **Health / Readiness / Metrics:** `/healthz`, `/readyz`, `/metrics`
 
-### Option B: Local Node.js (PostgreSQL or Zero-Docker SQLite WAL)
+### Option B: Local Run (PostgreSQL or Zero-Docker SQLite WAL)
 
 ```bash
 cp .env.example .env
 npm install
-npm run migrate
-npm run seed
+
+# Build Spring Boot backend JAR (auto-migrates & seeds on startup)
+cd backend-java
+./mvnw -DskipTests package   # Windows: .\mvnw.cmd -DskipTests package
+cd ..
 ```
 
 Run the 3 services in separate terminals:
 ```bash
-npm run dev:backend
-npm run dev:print-agent
-npm run dev:frontend
+npm run dev:backend      # Starts backend-java/target/canteen-backend-2.0.0.jar on :4000
+npm run dev:print-agent  # Starts print-agent worker
+npm run dev:frontend     # Starts Vite frontend on :5173
 ```
 
 ---
@@ -83,15 +86,15 @@ npm run dev:frontend
 ## Testing & Quality
 
 ```bash
-npm run lint          # ESLint across backend, print-agent, frontend
-npm run build         # TypeScript + Vite production build
-npm test              # Vitest unit, 300+60 concurrency, slot/stock race, RLS & E2E tests
-npm run test:e2e      # Playwright Chromium browser E2E tests
+npm run lint                                    # ESLint across print-agent & frontend
+npm run build                                   # TypeScript + Vite production build
+cd backend-java && ./mvnw test                  # JUnit integration, 300+60 concurrency & security tests
+npm run test:e2e                                # Playwright Chromium E2E against Spring Boot JAR
 ```
 
-To force PostgreSQL during tests:
+To run the Java backend tests against PostgreSQL instead of SQLite:
 ```bash
-TEST_DB_CLIENT=postgres npm test
+DB_CLIENT=postgres DATABASE_URL=postgresql://canteen:canteen_secret@localhost:5432/canteen_db ./mvnw test
 ```
 
 ---
@@ -144,15 +147,16 @@ Follow these exact steps to run **Manasvi Foods** on a single Windows counter PC
    - `CORS_ORIGIN=https://canteen.yourdomain.com,http://localhost:8080`
    - `CANTEEN_TIMEZONE=Asia/Kolkata`
 
-### 2. Start PostgreSQL & Initialize Schema
+### 2. Start PostgreSQL
 ```powershell
 docker compose up -d postgres
 npm install
 npm run build
-npm run migrate
-npm run seed
+cd backend-java
+.\mvnw.cmd -DskipTests package
+cd ..
 ```
-Verify Postgres health: `docker ps` shows `manasvi-foods-postgres` healthy on `127.0.0.1:5432`.
+Verify Postgres health: `docker ps` shows `manasvi-foods-postgres` healthy on `127.0.0.1:5432`. The Spring Boot backend applies schemas (`db/postgres-schema.sql`, `db/postgres-rls.sql`) and seeds default records automatically on startup.
 
 ### 3. Printer Static IP & Print Agent
 1. Open your canteen Wi-Fi/LAN router admin and bind a **DHCP reservation** for the thermal printer MAC address (e.g. `192.168.1.250`).
@@ -176,10 +180,10 @@ Run either via Docker Compose (full stack on port `8080`):
 ```powershell
 docker compose up -d --build
 ```
-Or run directly on the host with a process manager (e.g. `pm2` + `pm2-windows-startup`) serving `frontend/dist` + proxying `/api` to `http://127.0.0.1:4000`:
+Or run directly on the host with a process manager serving `frontend/dist` + proxying `/api` to `http://127.0.0.1:4000`:
 ```powershell
-# Backend API (port 4000)
-node backend/dist/server.js
+# Backend API (Spring Boot JAR on port 4000)
+java -jar backend-java/target/canteen-backend-2.0.0.jar
 
 # Print Agent (polls print queue & keeps running even if internet drops)
 node print-agent/dist/worker.js
