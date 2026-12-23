@@ -5,6 +5,7 @@ import com.manasvifoods.canteen.common.CryptoUtils;
 import com.manasvifoods.canteen.common.JwtService.StudentTokenPayload;
 import com.manasvifoods.canteen.config.AppProperties;
 import com.manasvifoods.canteen.security.AuthGuard;
+import com.manasvifoods.canteen.service.OrderService;
 import com.manasvifoods.canteen.service.StudentService;
 import com.manasvifoods.canteen.service.TenantService.TenantDto;
 import jakarta.servlet.http.HttpServletRequest;
@@ -34,11 +35,14 @@ public class StudentController {
       @Size(min = 1, max = 80) String name) {}
 
   private final StudentService studentService;
+  private final OrderService orderService;
   private final AuthGuard authGuard;
   private final AppProperties props;
 
-  public StudentController(StudentService studentService, AuthGuard authGuard, AppProperties props) {
+  public StudentController(
+      StudentService studentService, OrderService orderService, AuthGuard authGuard, AppProperties props) {
     this.studentService = studentService;
+    this.orderService = orderService;
     this.authGuard = authGuard;
     this.props = props;
   }
@@ -83,6 +87,16 @@ public class StudentController {
         "tenantId", student.tenantId(),
         "phone", student.phone(),
         "name", student.name()));
+  }
+
+  @GetMapping("/orders")
+  public Map<String, Object> orders(HttpServletRequest req) {
+    String tenantId = AuthGuard.tenantId(req);
+    StudentTokenPayload student = authGuard.extractOptionalStudent(req, false);
+    if (student == null || !tenantId.equals(student.tenantId())) {
+      throw new AppException(401, "UNAUTHORIZED", "Student sign-in required");
+    }
+    return Map.of("orders", orderService.listStudentOrders(student.sub(), tenantId));
   }
 
   @PostMapping("/logout")

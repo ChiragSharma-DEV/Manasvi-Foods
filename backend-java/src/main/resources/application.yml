@@ -4,8 +4,6 @@ server:
 spring:
   application:
     name: manasvi-foods-backend
-  jackson:
-    default-property-inclusion: non_null
 
 manasvi:
   node-env: ${NODE_ENV:development}
