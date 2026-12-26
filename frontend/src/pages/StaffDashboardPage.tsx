@@ -178,7 +178,10 @@ export function StaffDashboardPage({
       const res = await api.updateOrderStatus(token, orderId, nextStatus);
       setFeedback({
         type: 'success',
-        text: `Token #${res.order.tokenNo} marked ${res.order.status}`,
+        text:
+          res.order.requiresCoupon === false
+            ? `Instant order marked ${res.order.status}`
+            : `Token #${res.order.tokenNo} marked ${res.order.status}`,
       });
       await refreshAll();
     } catch (err) {
@@ -318,7 +321,9 @@ export function StaffDashboardPage({
       <div key={order.id} className={`card stack ${urgencyClass}`}>
         <div className="row">
           <div>
-            <strong style={{ fontSize: '1.25rem' }}>Token #{order.tokenNo}</strong>
+            <strong style={{ fontSize: '1.25rem' }}>
+              {order.requiresCoupon === false ? '⚡ Instant (No Coupon)' : `Token #${order.tokenNo}`}
+            </strong>
             <div className="muted">
               {order.studentName} • {waitMin}m ago
             </div>
@@ -341,20 +346,27 @@ export function StaffDashboardPage({
         <div className="row">
           <strong>{formatRupees(order.totalPaise)}</strong>
           <div className="row" style={{ gap: 6 }}>
-            <Button variant="outline" size="sm" onClick={() => handleReprint(order.id)}>
-              Reprint
-            </Button>
-            {order.status === 'PAID' && (
+            {order.requiresCoupon !== false && (
+              <Button variant="outline" size="sm" onClick={() => handleReprint(order.id)}>
+                Reprint
+              </Button>
+            )}
+            {order.requiresCoupon === false && order.status === 'PAID' && (
+              <Button variant="green" size="sm" onClick={() => handleStatusChange(order.id, 'COLLECTED')}>
+                Mark Handed Over
+              </Button>
+            )}
+            {order.requiresCoupon !== false && order.status === 'PAID' && (
               <Button size="sm" onClick={() => handleStatusChange(order.id, 'PREPARING')}>
                 Start Preparing
               </Button>
             )}
-            {(order.status === 'PAID' || order.status === 'PREPARING') && (
+            {order.requiresCoupon !== false && (order.status === 'PAID' || order.status === 'PREPARING') && (
               <Button variant="green" size="sm" onClick={() => handleStatusChange(order.id, 'READY')}>
                 Mark READY
               </Button>
             )}
-            {order.status === 'READY' && (
+            {order.requiresCoupon !== false && order.status === 'READY' && (
               <Button variant="dark" size="sm" onClick={() => handleStatusChange(order.id, 'COLLECTED')}>
                 Mark COLLECTED
               </Button>

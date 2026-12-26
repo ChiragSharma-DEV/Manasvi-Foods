@@ -34,6 +34,7 @@ export function AdminMenuPage({ token, user }: { token: string; user: AuthUser }
   const [description, setDescription] = useState('');
   const [dailyStockLimit, setDailyStockLimit] = useState('');
   const [isVeg, setIsVeg] = useState(true);
+  const [isInstant, setIsInstant] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
@@ -139,6 +140,7 @@ export function AdminMenuPage({ token, user }: { token: string; user: AuthUser }
     setDescription('');
     setDailyStockLimit('');
     setIsVeg(true);
+    setIsInstant(false);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -159,6 +161,7 @@ export function AdminMenuPage({ token, user }: { token: string; user: AuthUser }
           description,
           pricePaise,
           isVeg,
+          isInstant,
           dailyStockLimit: stockVal,
         });
         setFeedback({ type: 'success', text: `Updated ${name}` });
@@ -170,6 +173,7 @@ export function AdminMenuPage({ token, user }: { token: string; user: AuthUser }
           pricePaise,
           isAvailable: true,
           isVeg,
+          isInstant,
           dailyStockLimit: stockVal,
         });
         setFeedback({ type: 'success', text: `Added ${name} to menu` });
@@ -199,6 +203,7 @@ export function AdminMenuPage({ token, user }: { token: string; user: AuthUser }
     setDescription(item.description);
     setDailyStockLimit(item.dailyStockLimit !== null ? String(item.dailyStockLimit) : '');
     setIsVeg(item.isVeg);
+    setIsInstant(Boolean(item.isInstant));
   };
 
   const handleResetDailyStock = async () => {
@@ -376,7 +381,7 @@ export function AdminMenuPage({ token, user }: { token: string; user: AuthUser }
                   onChange={(e) => setDailyStockLimit(e.target.value)}
                 />
               </div>
-              <div className="row" style={{ justifyContent: 'flex-start', alignItems: 'flex-end' }}>
+              <div className="row" style={{ justifyContent: 'flex-start', alignItems: 'flex-end', gap: 18, flexWrap: 'wrap' }}>
                 <label className="row" style={{ gap: 6, cursor: 'pointer' }}>
                   <input
                     type="checkbox"
@@ -384,6 +389,14 @@ export function AdminMenuPage({ token, user }: { token: string; user: AuthUser }
                     onChange={(e) => setIsVeg(e.target.checked)}
                   />
                   <span>Vegetarian Item</span>
+                </label>
+                <label className="row" style={{ gap: 6, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={isInstant}
+                    onChange={(e) => setIsInstant(e.target.checked)}
+                  />
+                  <span>⚡ Counter-grab (no coupon / staff Done tap)</span>
                 </label>
               </div>
               <div className="row" style={{ gridColumn: '1 / -1', justifyContent: 'flex-start' }}>
@@ -414,6 +427,11 @@ export function AdminMenuPage({ token, user }: { token: string; user: AuthUser }
               >
                 <div>
                   <strong>{item.name}</strong> <span className="muted">• {item.category}</span>
+                  {item.isInstant && (
+                    <span style={{ marginLeft: 8, fontSize: '0.75rem', fontWeight: 700, color: '#047857' }}>
+                      ⚡ No Coupon
+                    </span>
+                  )}
                   <div className="muted">
                     {formatRupees(item.pricePaise)} — {item.isAvailable ? 'Available' : 'SOLD OUT'}
                     {item.remainingStock !== null

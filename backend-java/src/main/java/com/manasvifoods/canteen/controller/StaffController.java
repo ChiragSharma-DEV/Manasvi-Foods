@@ -121,11 +121,15 @@ public class StaffController {
         tenantId, body.studentName(), body.studentPhone(),
         (body.pickupSlotId() != null && !body.pickupSlotId().isBlank()) ? body.pickupSlotId() : null,
         items, actor.username(), null);
+    Map<String, Object> cashAudit = new LinkedHashMap<>();
+    cashAudit.put("tokenNo", order.get("tokenNo"));
+    cashAudit.put("requiresCoupon", order.get("requiresCoupon"));
+    cashAudit.put("totalPaise", order.get("totalPaise"));
+    cashAudit.put("studentName", order.get("studentName"));
     auditService.record(
         tenantId, actor.sub(), actor.username(), actor.role(),
         "CASH_ORDER_CREATED", "order", String.valueOf(order.get("id")),
-        Map.of("tokenNo", order.get("tokenNo"), "totalPaise", order.get("totalPaise"),
-            "studentName", order.get("studentName")),
+        cashAudit,
         req.getRemoteAddr(), AuthGuard.requestId(req));
     return Map.of("order", order);
   }
@@ -139,10 +143,13 @@ public class StaffController {
     validateUuid(id);
     String tenantId = AuthGuard.tenantId(req);
     Map<String, Object> order = staffService.updateOrderStatus(id, body.status(), tenantId);
+    Map<String, Object> statusAudit = new LinkedHashMap<>();
+    statusAudit.put("tokenNo", order.get("tokenNo"));
+    statusAudit.put("status", order.get("status"));
     auditService.record(
         tenantId, actor.sub(), actor.username(), actor.role(),
         "COLLECTED".equals(body.status()) ? "ORDER_COLLECTED" : "ORDER_STATUS_CHANGED",
-        "order", id, Map.of("tokenNo", order.get("tokenNo"), "status", order.get("status")),
+        "order", id, statusAudit,
         req.getRemoteAddr(), AuthGuard.requestId(req));
     return Map.of("order", order);
   }
@@ -197,10 +204,13 @@ public class StaffController {
     Map<String, Object> order = staffService.collectOrder(
         body.orderId(), body.qrCode(), body.tokenNo(), body.tokenDate(), tenantId);
     String via = !isBlank(body.qrCode()) ? "QR" : (body.tokenNo() != null ? "TOKEN" : "ORDER_ID");
+    Map<String, Object> collectAudit = new LinkedHashMap<>();
+    collectAudit.put("tokenNo", order.get("tokenNo"));
+    collectAudit.put("via", via);
     auditService.record(
         tenantId, actor.sub(), actor.username(), actor.role(),
         "ORDER_COLLECTED", "order", String.valueOf(order.get("id")),
-        Map.of("tokenNo", order.get("tokenNo"), "via", via),
+        collectAudit,
         req.getRemoteAddr(), AuthGuard.requestId(req));
     return Map.of("order", order);
   }

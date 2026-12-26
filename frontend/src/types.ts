@@ -16,6 +16,7 @@ export interface MenuItem {
   pricePaise: number;
   isAvailable: boolean;
   isVeg: boolean;
+  isInstant?: boolean;
   dailyStockLimit: number | null;
   remainingStock: number | null;
   lowStockThreshold: number;
@@ -87,6 +88,7 @@ export interface Order {
   totalPaise: number;
   tokenDate: string | null;
   tokenNo: number | null;
+  requiresCoupon?: boolean;
   pickupSlotId: string | null;
   pickupSlotLabel: string | null;
   estimatedReadyAt: string | null;

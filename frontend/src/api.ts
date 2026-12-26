@@ -226,6 +226,7 @@ export const api = {
       pricePaise: number;
       isAvailable: boolean;
       isVeg?: boolean;
+      isInstant?: boolean;
       dailyStockLimit?: number | null;
       lowStockThreshold?: number;
     }
@@ -241,6 +242,7 @@ export const api = {
       pricePaise: number;
       isAvailable: boolean;
       isVeg: boolean;
+      isInstant: boolean;
       dailyStockLimit: number | null;
       remainingStock: number | null;
       lowStockThreshold: number;
@@ -285,6 +287,19 @@ export const api = {
         method: 'POST',
         headers: orderToken ? { 'X-Order-Token': orderToken } : undefined,
         body: JSON.stringify({ reason }),
+      },
+      studentToken
+    );
+  },
+
+  markInstantOrderDone: (id: string, studentToken?: string | null) => {
+    const orderToken = getOrderAccessToken(id);
+    return request<{ order: Order }>(
+      `/orders/${id}/handover`,
+      {
+        method: 'POST',
+        headers: orderToken ? { 'X-Order-Token': orderToken } : undefined,
+        body: '{}',
       },
       studentToken
     );

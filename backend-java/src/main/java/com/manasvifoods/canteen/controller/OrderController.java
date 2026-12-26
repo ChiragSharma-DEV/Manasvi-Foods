@@ -206,6 +206,46 @@ public class OrderController {
     return result;
   }
 
+  @PostMapping("/{id}/handover")
+  public Map<String, Object> handoverInstantOrder(
+      @PathVariable("id") String orderId,
+      HttpServletRequest req) {
+    validateUuid(orderId);
+    String tenantId = AuthGuard.tenantId(req);
+    StudentTokenPayload student = authGuard.extractOptionalStudent(req, true);
+    StudentTokenPayload validStudent = (student != null && tenantId.equals(student.tenantId())) ? student : null;
+
+    String headerOrderToken = req.getHeader("X-Order-Token");
+    boolean fromCookie = false;
+    String rawOrderToken;
+    if (headerOrderToken != null && !headerOrderToken.isBlank()) {
+      rawOrderToken = headerOrderToken.trim();
+    } else {
+      rawOrderToken = AuthGuard.getCookie(req, "mf_order_access_" + orderId);
+      fromCookie = rawOrderToken != null;
+    }
+    if (fromCookie) {
+      authGuard.verifyCsrfIfStateChanging(req);
+    }
+    boolean hasOrderToken = rawOrderToken != null && jwtService.verifyOrderAccessToken(rawOrderToken, orderId, tenantId);
+
+    Map<String, Object> order = fulfillmentService.handoverInstantOrder(
+        tenantId, orderId, validStudent != null ? validStudent.sub() : null, hasOrderToken);
+
+    auditService.record(
+        tenantId,
+        validStudent != null ? validStudent.sub() : null,
+        validStudent != null ? validStudent.phone() : String.valueOf(order.get("studentName")),
+        "STAFF_VIA_STUDENT_PHONE",
+        "INSTANT_ORDER_HANDED_OVER",
+        "order",
+        orderId,
+        Map.of("totalPaise", order.get("totalPaise"), "requiresCoupon", false),
+        req.getRemoteAddr(),
+        AuthGuard.requestId(req));
+    return Map.of("order", order);
+  }
+
   private void validateUuid(String id) {
     try {
       UUID.fromString(id);

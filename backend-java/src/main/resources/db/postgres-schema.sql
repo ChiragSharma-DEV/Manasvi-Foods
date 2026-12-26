@@ -102,6 +102,7 @@ CREATE TABLE IF NOT EXISTS menu_items (
   daily_stock_limit INTEGER,
   remaining_stock INTEGER,
   low_stock_threshold INTEGER NOT NULL DEFAULT 5,
+  is_instant BOOLEAN NOT NULL DEFAULT FALSE,
   image_url TEXT NOT NULL DEFAULT '',
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -138,6 +139,7 @@ CREATE TABLE IF NOT EXISTS orders (
   total_paise INTEGER NOT NULL CHECK (total_paise >= 0),
   token_date TEXT,
   token_no INTEGER,
+  requires_coupon BOOLEAN NOT NULL DEFAULT TRUE,
   pickup_slot_id TEXT REFERENCES pickup_slots(id),
   pickup_slot_label TEXT,
   estimated_ready_at TIMESTAMPTZ,

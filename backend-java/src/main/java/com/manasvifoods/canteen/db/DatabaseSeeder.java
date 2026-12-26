@@ -33,7 +33,21 @@ public class DatabaseSeeder {
       boolean veg,
       Integer dailyStockLimit,
       int lowStockThreshold,
-      String imageUrl) {}
+      String imageUrl,
+      boolean instant) {
+    SeedMenuItem(
+        String name,
+        String description,
+        String category,
+        int pricePaise,
+        boolean available,
+        boolean veg,
+        Integer dailyStockLimit,
+        int lowStockThreshold,
+        String imageUrl) {
+      this(name, description, category, pricePaise, available, veg, dailyStockLimit, lowStockThreshold, imageUrl, false);
+    }
+  }
 
   private record SeedSlot(String label, String startTime, String endTime, int maxOrders) {}
 
@@ -67,7 +81,30 @@ public class DatabaseSeeder {
           true,
           80,
           10,
-          "/images/menu/samosa-plate.png"),
+          "/images/menu/samosa-plate.png",
+          true),
+      new SeedMenuItem(
+          "Kanda Poha",
+          "Warm flattened rice tossed with peanuts, crispy sev, coriander & lemon",
+          "Snacks",
+          3000,
+          true,
+          true,
+          80,
+          10,
+          "/images/menu/poha.jpg",
+          true),
+      new SeedMenuItem(
+          "Dal Kachori (2 pcs)",
+          "Flaky golden dal-stuffed kachoris served with mint & tamarind chutney",
+          "Snacks",
+          3500,
+          true,
+          true,
+          80,
+          10,
+          "/images/menu/kachori.jpg",
+          true),
       new SeedMenuItem(
           "Veg Cheese Sandwich",
           "Grilled sandwich with cucumber, tomato, capsicum, cheese & green chutney",
@@ -223,8 +260,8 @@ public class DatabaseSeeder {
       for (SeedMenuItem item : SAMPLE_MENU) {
         jdbc.update(
             "INSERT INTO menu_items (id, tenant_id, name, description, category, price_paise, is_available, "
-                + "is_veg, daily_stock_limit, remaining_stock, low_stock_threshold, image_url, created_at, updated_at) "
-                + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                + "is_veg, daily_stock_limit, remaining_stock, low_stock_threshold, is_instant, image_url, created_at, updated_at) "
+                + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             UUID.randomUUID().toString(),
             DEFAULT_TENANT_ID,
             item.name(),
@@ -236,10 +273,44 @@ public class DatabaseSeeder {
             item.dailyStockLimit(),
             item.dailyStockLimit(),
             item.lowStockThreshold(),
+            dbBool(item.instant()),
             item.imageUrl(),
             now,
             now);
       }
+    } else {
+      // Ensure default instant counter-grab items (Samosa, Poha, Kachori) exist & are flagged on upgraded DBs
+      for (SeedMenuItem item : SAMPLE_MENU) {
+        if (!item.instant()) continue;
+        Integer exists = jdbc.queryForObject(
+            "SELECT COUNT(*) FROM menu_items WHERE tenant_id = ? AND name = ?",
+            Integer.class, DEFAULT_TENANT_ID, item.name());
+        if (exists == null || exists == 0) {
+          jdbc.update(
+              "INSERT INTO menu_items (id, tenant_id, name, description, category, price_paise, is_available, "
+                  + "is_veg, daily_stock_limit, remaining_stock, low_stock_threshold, is_instant, image_url, created_at, updated_at) "
+                  + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+              UUID.randomUUID().toString(),
+              DEFAULT_TENANT_ID,
+              item.name(),
+              item.description(),
+              item.category(),
+              item.pricePaise(),
+              dbBool(item.available()),
+              dbBool(item.veg()),
+              item.dailyStockLimit(),
+              item.dailyStockLimit(),
+              item.lowStockThreshold(),
+              dbBool(true),
+              item.imageUrl(),
+              now,
+              now);
+        }
+      }
+      jdbc.update(
+          "UPDATE menu_items SET is_instant = ? WHERE tenant_id = ? AND ("
+              + "LOWER(name) LIKE '%samosa%' OR LOWER(name) LIKE '%poha%' OR LOWER(name) LIKE '%kachori%')",
+          dbBool(true), DEFAULT_TENANT_ID);
     }
     return createdUsers;
   }

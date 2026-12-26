@@ -130,10 +130,35 @@ test.describe('Manasvi Foods Browser E2E', () => {
   });
 
   test('cancel/refund: student cancels PAID order and receives refund confirmation', async ({ page }) => {
-    await placeStudentOrder(page, 'Cancel Tester', 'Samosa Plate');
+    await placeStudentOrder(page, 'Cancel Tester', 'Idli Vada Combo');
 
     await page.getByRole('button', { name: /Cancel & Refund/i }).click();
     await expect(page.getByText(/Order Cancelled/i)).toBeVisible();
     await expect(page.getByText(/Refund of/i)).toBeVisible();
+  });
+
+  test('instant order (Samosa): no coupon issued, staff taps DONE from student phone', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.getByRole('banner').getByText('Manasvi Foods')).toBeVisible();
+
+    const samosaCard = page.locator('.menu-card', { hasText: 'Samosa Plate' });
+    await expect(samosaCard).toBeVisible();
+    await expect(samosaCard.getByText(/No Coupon/i)).toBeVisible();
+    await samosaCard.getByRole('button', { name: /\+ Add/i }).click();
+    await page.getByRole('button', { name: /View Cart & Pay/i }).click();
+
+    await expect(page.getByText(/No coupon printed/i)).toBeVisible();
+    await page.getByPlaceholder('e.g. Aarav Sharma').fill('Samosa Student');
+    await page.getByRole('button', { name: /Proceed to Pay/i }).click();
+    await page.getByRole('button', { name: /Simulate UPI Payment Success/i }).click();
+
+    await expect(page.getByText('STUDENT COPY (COLLECT COUPON)')).toHaveCount(0);
+    await expect(page.getByText('Transaction Receipt')).toBeVisible();
+    await page.getByRole('button', { name: /Staff Only: DONE/i }).click();
+    await expect(page.getByText('Staff Confirmation Required')).toBeVisible();
+    await page.getByRole('button', { name: /Confirm DONE/i }).click();
+
+    await expect(page.getByText('✓ DONE', { exact: true })).toBeVisible();
+    await expect(page.getByText(/Handed over at/i)).toBeVisible();
   });
 });

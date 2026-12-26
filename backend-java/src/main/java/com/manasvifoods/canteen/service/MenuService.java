@@ -53,16 +53,17 @@ public class MenuService {
     boolean reqAvail = input.get("isAvailable") instanceof Boolean b ? b : true;
     boolean available = (remaining != null && remaining <= 0) ? false : reqAvail;
     boolean isVeg = input.get("isVeg") instanceof Boolean b ? b : true;
+    boolean isInstant = input.get("isInstant") instanceof Boolean b ? b : false;
     int threshold = input.get("lowStockThreshold") instanceof Number n ? n.intValue() : 5;
     String imageUrl = input.get("imageUrl") != null ? String.valueOf(input.get("imageUrl")).trim() : "";
 
     db.withTenantTransaction(tid, jdbc -> {
       jdbc.update(
           "INSERT INTO menu_items (id, tenant_id, name, description, category, price_paise, is_available, "
-              + "is_veg, daily_stock_limit, remaining_stock, low_stock_threshold, image_url, created_at, updated_at) "
-              + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+              + "is_veg, daily_stock_limit, remaining_stock, low_stock_threshold, is_instant, image_url, created_at, updated_at) "
+              + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
           id, tid, name, description, category, pricePaise, dbBool(available), dbBool(isVeg),
-          dailyLimit, remaining, threshold, imageUrl, now, now);
+          dailyLimit, remaining, threshold, dbBool(isInstant), imageUrl, now, now);
       return null;
     });
 
@@ -89,6 +90,7 @@ public class MenuService {
       String cat = patch.get("category") instanceof String s ? s.trim() : (String) ex.get("category");
       int price = patch.get("pricePaise") instanceof Number n ? n.intValue() : ((Number) ex.get("price_paise")).intValue();
       boolean veg = patch.get("isVeg") instanceof Boolean b ? b : toBool(ex.get("is_veg"));
+      boolean isInstant = patch.get("isInstant") instanceof Boolean b ? b : toBool(ex.get("is_instant"));
       Integer exDaily = ex.get("daily_stock_limit") != null ? ((Number) ex.get("daily_stock_limit")).intValue() : null;
       Integer exRem = ex.get("remaining_stock") != null ? ((Number) ex.get("remaining_stock")).intValue() : null;
 
@@ -112,16 +114,16 @@ public class MenuService {
       if (hasAvailPatch) {
         jdbc.update(
             "UPDATE menu_items SET name = ?, description = ?, category = ?, price_paise = ?, is_available = ?, "
-                + "is_veg = ?, daily_stock_limit = ?, remaining_stock = ?, low_stock_threshold = ?, "
+                + "is_veg = ?, daily_stock_limit = ?, remaining_stock = ?, low_stock_threshold = ?, is_instant = ?, "
                 + "image_url = ?, updated_at = ?, manually_unavailable = ? WHERE id = ? AND tenant_id = ?",
-            name, desc, cat, price, dbBool(nextAvail), dbBool(veg), nextDaily, nextRem, threshold,
+            name, desc, cat, price, dbBool(nextAvail), dbBool(veg), nextDaily, nextRem, threshold, dbBool(isInstant),
             imageUrl, now, dbBool(!reqAvail), id, tid);
       } else {
         jdbc.update(
             "UPDATE menu_items SET name = ?, description = ?, category = ?, price_paise = ?, is_available = ?, "
-                + "is_veg = ?, daily_stock_limit = ?, remaining_stock = ?, low_stock_threshold = ?, "
+                + "is_veg = ?, daily_stock_limit = ?, remaining_stock = ?, low_stock_threshold = ?, is_instant = ?, "
                 + "image_url = ?, updated_at = ? WHERE id = ? AND tenant_id = ?",
-            name, desc, cat, price, dbBool(nextAvail), dbBool(veg), nextDaily, nextRem, threshold,
+            name, desc, cat, price, dbBool(nextAvail), dbBool(veg), nextDaily, nextRem, threshold, dbBool(isInstant),
             imageUrl, now, id, tid);
       }
 
@@ -169,6 +171,7 @@ public class MenuService {
     dto.put("pricePaise", ((Number) r.get("price_paise")).intValue());
     dto.put("isAvailable", toBool(r.get("is_available")));
     dto.put("isVeg", r.get("is_veg") == null || toBool(r.get("is_veg")));
+    dto.put("isInstant", r.get("is_instant") != null && toBool(r.get("is_instant")));
     dto.put("dailyStockLimit", r.get("daily_stock_limit") != null ? ((Number) r.get("daily_stock_limit")).intValue() : null);
     dto.put("remainingStock", rem);
     dto.put("lowStockThreshold", threshold);

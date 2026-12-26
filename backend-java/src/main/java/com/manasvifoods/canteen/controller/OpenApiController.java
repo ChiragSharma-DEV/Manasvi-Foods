@@ -75,6 +75,7 @@ public class OpenApiController {
     paths.put("/api/orders", Map.of("post", op("Create order (atomic stock decrement + slot reservation + server pricing)", "Orders", "201", "Order created")));
     paths.put("/api/orders/{id}", Map.of("get", op("Get order status, coupons, and GST breakup", "Orders", "200", "Order details")));
     paths.put("/api/orders/{id}/cancel", Map.of("post", op("Student cancel & refund before PREPARING (idempotent)", "Orders", "200", "Cancelled/refunded")));
+    paths.put("/api/orders/{id}/handover", Map.of("post", op("Mark instant no-coupon order DONE (handed over by staff on student phone)", "Orders", "200", "Handed over")));
     paths.put("/api/payments/confirm", Map.of("post", op("Verify client payment signature & confirm order", "Payments", "200", "Confirmed")));
     paths.put("/api/payments/webhook", Map.of("post", op("Razorpay HMAC-verified idempotent webhook", "Payments", "200", "Processed")));
     paths.put("/api/student/otp/request", Map.of("post", op("Request phone OTP for student sign-in", "Student", "200", "OTP sent")));

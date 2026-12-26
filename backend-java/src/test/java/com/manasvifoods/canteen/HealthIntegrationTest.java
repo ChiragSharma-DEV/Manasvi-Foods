@@ -54,7 +54,7 @@ class HealthIntegrationTest {
 
     Integer menuCount = db.jdbc().queryForObject("SELECT COUNT(*) FROM menu_items", Integer.class);
     Integer userCount = db.jdbc().queryForObject("SELECT COUNT(*) FROM users", Integer.class);
-    assertThat(menuCount).isEqualTo(10);
+    assertThat(menuCount).isEqualTo(12);
     assertThat(userCount).isEqualTo(4);
   }
 

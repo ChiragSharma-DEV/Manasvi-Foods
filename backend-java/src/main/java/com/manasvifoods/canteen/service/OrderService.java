@@ -29,7 +29,7 @@ public class OrderService {
       String name, String timezone, String gstNumber, int gstRateBps, int avgPrepMinutes) {}
 
   protected record ValidatedLineItem(
-      String id, String menuItemId, String itemName, int unitPricePaise, int quantity, int lineTotalPaise) {}
+      String id, String menuItemId, String itemName, int unitPricePaise, int quantity, int lineTotalPaise, boolean isInstant) {}
 
   protected record OrderTotals(
       int subtotalPaise,
@@ -38,7 +38,8 @@ public class OrderService {
       int sgstPaise,
       int gstRateBps,
       int totalPaise,
-      String pickupSlotLabel) {}
+      String pickupSlotLabel,
+      boolean requiresCoupon) {}
 
   private final DbClient db;
   private final AppProperties props;
@@ -257,10 +258,11 @@ public class OrderService {
       }
 
       Map<String, Object> mRow = jdbc.queryForMap(
-          "SELECT id, name, price_paise FROM menu_items WHERE id = ? AND tenant_id = ?",
+          "SELECT id, name, price_paise, is_instant FROM menu_items WHERE id = ? AND tenant_id = ?",
           menuItemId, tenantId);
       int unitPrice = ((Number) mRow.get("price_paise")).intValue();
       int lineTotal = unitPrice * qty;
+      boolean isInstant = mRow.get("is_instant") != null && toBool(mRow.get("is_instant"));
       subtotalPaise += lineTotal;
 
       lineItems.add(new ValidatedLineItem(
@@ -269,8 +271,12 @@ public class OrderService {
           String.valueOf(mRow.get("name")),
           unitPrice,
           qty,
-          lineTotal));
+          lineTotal,
+          isInstant));
     }
+
+    // Mixed carts still print normal coupons; only all-instant carts skip tokens/coupons/printing.
+    boolean requiresCoupon = lineItems.stream().anyMatch(li -> !li.isInstant());
 
     TenantOrderConfig cfg = fetchTenantOrderConfig(jdbc, tenantId);
     int gstRateBps = cfg.gstRateBps();
@@ -281,11 +287,11 @@ public class OrderService {
 
     String cleanPhone = (studentPhone != null && !studentPhone.isBlank()) ? studentPhone.trim() : null;
     jdbc.update(
-        "INSERT INTO orders (id, tenant_id, student_id, student_name, student_phone, status, "
+        "INSERT INTO orders (id, tenant_id, student_id, student_name, student_phone, status, requires_coupon, "
             + "subtotal_paise, tax_paise, cgst_paise, sgst_paise, gst_rate_bps, total_paise, "
             + "pickup_slot_id, pickup_slot_label, created_at, updated_at) "
-            + "VALUES (?, ?, ?, ?, ?, 'PENDING_PAYMENT', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        orderId, tenantId, studentId, studentName.trim(), cleanPhone,
+            + "VALUES (?, ?, ?, ?, ?, 'PENDING_PAYMENT', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        orderId, tenantId, studentId, studentName.trim(), cleanPhone, dbBool(requiresCoupon),
         subtotalPaise, taxPaise, cgstPaise, sgstPaise, gstRateBps, totalPaise,
         pickupSlotId, pickupSlotLabel, now, now);
 
@@ -296,7 +302,7 @@ public class OrderService {
           li.id(), tenantId, orderId, li.menuItemId(), li.itemName(), li.unitPricePaise(), li.quantity(), li.lineTotalPaise());
     }
 
-    return new OrderTotals(subtotalPaise, taxPaise, cgstPaise, sgstPaise, gstRateBps, totalPaise, pickupSlotLabel);
+    return new OrderTotals(subtotalPaise, taxPaise, cgstPaise, sgstPaise, gstRateBps, totalPaise, pickupSlotLabel, requiresCoupon);
   }
 
   protected void releaseOrderInventoryInTx(JdbcTemplate jdbc, String tenantId, String orderId, String now) {
@@ -472,6 +478,7 @@ public class OrderService {
     dto.put("totalPaise", total);
     dto.put("tokenDate", o.get("token_date"));
     dto.put("tokenNo", o.get("token_no") != null ? ((Number) o.get("token_no")).intValue() : null);
+    dto.put("requiresCoupon", o.get("requires_coupon") == null || toBool(o.get("requires_coupon")));
     dto.put("pickupSlotId", o.get("pickup_slot_id"));
     dto.put("pickupSlotLabel", o.get("pickup_slot_label"));
     dto.put("estimatedReadyAt", strOrNull(o.get("estimated_ready_at")));

@@ -95,7 +95,7 @@ public class OrderFulfillmentService {
     return next != null ? next : 1;
   }
 
-  public int finalizePaidOrderInTx(
+  public Integer finalizePaidOrderInTx(
       JdbcTemplate jdbc,
       String tenantId,
       String orderId,
@@ -108,11 +108,22 @@ public class OrderFulfillmentService {
       int gstRateBps,
       int totalPaise,
       String now,
-      String tokenDateOverride) {
+      String tokenDateOverride,
+      boolean requiresCoupon) {
     TenantOrderConfig cfg = orderService.fetchTenantOrderConfig(jdbc, tenantId);
     String tokenDate = (tokenDateOverride != null && !tokenDateOverride.isBlank())
         ? tokenDateOverride
         : LocalDate.now(ZoneId.of(cfg.timezone())).toString();
+
+    if (!requiresCoupon) {
+      // Instant counter-grab order (Samosa / Poha / Kachori): no token, no coupon, no print job.
+      jdbc.update(
+          "UPDATE orders SET status = 'PAID', token_date = ?, token_no = NULL, paid_at = ?, "
+              + "estimated_ready_at = NULL, updated_at = ? WHERE id = ? AND tenant_id = ?",
+          tokenDate, now, now, orderId, tenantId);
+      return null;
+    }
+
     int tokenNo = allocateNextDailyToken(jdbc, tenantId, tokenDate);
 
     Integer active = jdbc.queryForObject(
@@ -178,7 +189,7 @@ public class OrderFulfillmentService {
     String studentName = (studentNameIn != null && !studentNameIn.trim().isEmpty())
         ? studentNameIn.trim() : "Walk-in Student";
 
-    int tokenNo = db.withTenantTransaction(tid, jdbc -> {
+    Integer tokenNo = db.withTenantTransaction(tid, jdbc -> {
       OrderTotals totals = orderService.insertValidatedOrderInTx(
           jdbc, tid, orderId, null, studentName, studentPhone, pickupSlotId, items, now);
       String rawPayload;
@@ -197,7 +208,7 @@ public class OrderFulfillmentService {
       return finalizePaidOrderInTx(
           jdbc, tid, orderId, studentName, totals.pickupSlotLabel(),
           totals.subtotalPaise(), totals.cgstPaise(), totals.sgstPaise(), totals.taxPaise(),
-          totals.gstRateBps(), totals.totalPaise(), now, tokenDateOverride);
+          totals.gstRateBps(), totals.totalPaise(), now, tokenDateOverride, totals.requiresCoupon());
     });
 
     Map<String, Object> order = orderService.getOrderById(orderId, true, tid);
@@ -226,7 +237,7 @@ public class OrderFulfillmentService {
       List<Map<String, Object>> lookup = jdbc.queryForList(
           "SELECT p.id AS payment_id, p.tenant_id, p.order_id, p.provider, p.amount_paise, "
               + "p.status AS payment_status, p.gateway_payment_id, o.status AS order_status, "
-              + "o.refund_status, o.stock_reserved, o.student_name, o.pickup_slot_label, "
+              + "o.requires_coupon, o.refund_status, o.stock_reserved, o.student_name, o.pickup_slot_label, "
               + "o.subtotal_paise, o.cgst_paise, o.sgst_paise, o.tax_paise, o.gst_rate_bps, o.total_paise "
               + "FROM payments p JOIN orders o ON o.id = p.order_id "
               + "WHERE p.gateway_order_id = ?" + tenantSql + lockSuffix,
@@ -336,7 +347,8 @@ public class OrderFulfillmentService {
           gatewayPaymentId, rawPayload, now, paymentId);
 
       int total = ((Number) row.get("total_paise")).intValue();
-      int tokenNo = finalizePaidOrderInTx(
+      boolean requiresCoupon = row.get("requires_coupon") == null || orderService.toBool(row.get("requires_coupon"));
+      Integer tokenNo = finalizePaidOrderInTx(
           jdbc, tid, orderId,
           String.valueOf(row.get("student_name")),
           (String) row.get("pickup_slot_label"),
@@ -347,7 +359,8 @@ public class OrderFulfillmentService {
           row.get("gst_rate_bps") != null ? ((Number) row.get("gst_rate_bps")).intValue() : 0,
           total,
           now,
-          tokenDateOverride);
+          tokenDateOverride,
+          requiresCoupon);
 
       return new ConfirmTxResult(tid, orderId, false, tokenNo, null);
     });
@@ -549,5 +562,63 @@ public class OrderFulfillmentService {
       realtimeBus.publishMenuUpdated(tid);
     }
     return Map.of("order", updated, "alreadyCancelled", txRes.alreadyCancelled());
+  }
+
+  public Map<String, Object> handoverInstantOrder(
+      String tenantIdIn,
+      String orderId,
+      String studentId,
+      boolean hasOrderAccessToken) {
+    String tid = tenantIdIn != null ? tenantIdIn : DatabaseSeeder.DEFAULT_TENANT_ID;
+    String now = Instant.now().toString();
+
+    db.withTenantTransaction(tid, jdbc -> {
+      List<Map<String, Object>> rows = jdbc.queryForList(
+          "SELECT id, student_id, status, requires_coupon FROM orders WHERE id = ? AND tenant_id = ?",
+          orderId, tid);
+      if (rows.isEmpty()) {
+        throw new AppException(404, "ORDER_NOT_FOUND", "Order not found");
+      }
+      Map<String, Object> ord = rows.get(0);
+
+      if ((studentId == null || studentId.isBlank()) && !hasOrderAccessToken) {
+        throw new AppException(401, "UNAUTHORIZED", "Authentication or order access token required");
+      }
+      Object ownerId = ord.get("student_id");
+      if (ownerId != null) {
+        if (!ownerId.equals(studentId) && !hasOrderAccessToken) {
+          throw new AppException(403, "FORBIDDEN", "You can only confirm your own order");
+        }
+      } else if (!hasOrderAccessToken) {
+        throw new AppException(403, "FORBIDDEN", "Order access token required to confirm guest order");
+      }
+
+      boolean requiresCoupon = ord.get("requires_coupon") == null || orderService.toBool(ord.get("requires_coupon"));
+      if (requiresCoupon) {
+        throw new AppException(
+            400, "COUPON_REQUIRED", "This order requires a coupon QR scan at the pickup counter");
+      }
+
+      int updated = jdbc.update(
+          "UPDATE orders SET status = 'COLLECTED', collected_at = ?, updated_at = ? "
+              + "WHERE id = ? AND tenant_id = ? AND requires_coupon = ? AND status = 'PAID'",
+          now, now, orderId, tid, orderService.dbBool(false));
+      if (updated == 0) {
+        String status = String.valueOf(ord.get("status"));
+        if ("COLLECTED".equals(status)) {
+          throw new AppException(409, "ALREADY_HANDED_OVER", "This order has already been marked DONE");
+        }
+        if ("CANCELLED".equals(status)) {
+          throw new AppException(409, "ORDER_CANCELLED", "This order was cancelled/refunded");
+        }
+        throw new AppException(
+            409, "ORDER_NOT_PAID", "Order must be PAID before marking DONE (current status: " + status + ")");
+      }
+      return null;
+    });
+
+    Map<String, Object> updated = orderService.getOrderById(orderId, false, tid);
+    realtimeBus.publish("order.updated", tid, orderId, "COLLECTED", null);
+    return updated;
   }
 }

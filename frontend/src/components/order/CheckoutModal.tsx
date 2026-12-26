@@ -45,6 +45,7 @@ export function CheckoutModal({
   onClose: () => void;
 }) {
   const { t } = useI18n();
+  const isAllInstantCart = cartItems.length > 0 && cartItems.every(({ item }) => Boolean(item.isInstant));
 
   return (
     <Modal
@@ -56,11 +57,19 @@ export function CheckoutModal({
       {checkoutError && <Toast type="error" message={checkoutError} />}
       {!pendingOrder ? (
         <form className="stack" onSubmit={onSubmitOrder}>
+          {isAllInstantCart && (
+            <Toast type="success" message={`⚡ ${t('instantNoCouponHint')}`} />
+          )}
           <div className="card" style={{ background: 'var(--surface-alt)' }}>
             {cartItems.map(({ item, qty }) => (
               <div key={item.id} className="row" style={{ padding: '4px 0' }}>
                 <span>
                   {qty}× {item.name}
+                  {item.isInstant && (
+                    <span style={{ marginLeft: 6, fontSize: '0.72rem', fontWeight: 700, color: '#047857' }}>
+                      ⚡ Instant
+                    </span>
+                  )}
                 </span>
                 <strong>{formatRupees(item.pricePaise * qty)}</strong>
               </div>

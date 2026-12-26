@@ -525,6 +525,9 @@ export function StudentOrderPage({
                           {item.name}
                         </h3>
                         {isOut && <Badge tone="SOLD_OUT">{t('soldOut')}</Badge>}
+                        {!isOut && item.isInstant && (
+                          <Badge tone="READY">⚡ {t('instantBadge')}</Badge>
+                        )}
                         {!isOut && item.isLowStock && item.remainingStock !== null && (
                           <Badge tone="PREPARING">Only {item.remainingStock} left</Badge>
                         )}

@@ -38,6 +38,7 @@ public class MenuController {
       @NotNull @Positive @Max(1000000) Integer pricePaise,
       Boolean isAvailable,
       Boolean isVeg,
+      Boolean isInstant,
       @Min(0) @Max(10000) Integer dailyStockLimit,
       @Min(0) @Max(10000) Integer remainingStock,
       @Min(1) @Max(500) Integer lowStockThreshold,
@@ -76,6 +77,7 @@ public class MenuController {
     input.put("pricePaise", body.pricePaise());
     input.put("isAvailable", body.isAvailable() != null ? body.isAvailable() : true);
     input.put("isVeg", body.isVeg() != null ? body.isVeg() : true);
+    input.put("isInstant", body.isInstant() != null ? body.isInstant() : false);
     if (body.dailyStockLimit() != null) input.put("dailyStockLimit", body.dailyStockLimit());
     if (body.remainingStock() != null) input.put("remainingStock", body.remainingStock());
     if (body.lowStockThreshold() != null) input.put("lowStockThreshold", body.lowStockThreshold());

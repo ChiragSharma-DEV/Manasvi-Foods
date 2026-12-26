@@ -189,8 +189,8 @@ public class StaffService {
     String now = Instant.now().toString();
     int updated = db.withTenantTransaction(tid, jdbc -> jdbc.update(
         "UPDATE orders SET status = 'COLLECTED', collected_at = ?, updated_at = ? "
-            + "WHERE id = ? AND tenant_id = ? AND status = 'READY'",
-        now, now, finalOrderId, tid));
+            + "WHERE id = ? AND tenant_id = ? AND (status = 'READY' OR (status = 'PAID' AND requires_coupon = ?))",
+        now, now, finalOrderId, tid, orderService.dbBool(false)));
 
     if (updated == 0) {
       Map<String, Object> existing = orderService.getOrderById(finalOrderId, false, tid);
@@ -246,6 +246,9 @@ public class StaffService {
   public List<Map<String, Object>> reprintOrderCoupons(String orderId, String couponType, String tenantIdIn) {
     String tid = tenantIdIn != null ? tenantIdIn : DatabaseSeeder.DEFAULT_TENANT_ID;
     Map<String, Object> order = orderService.getOrderById(orderId, false, tid);
+    if (Boolean.FALSE.equals(order.get("requiresCoupon"))) {
+      throw new AppException(400, "NO_COUPON_ORDER", "Instant counter-grab orders do not use printed coupons");
+    }
     if (order.get("tokenNo") == null || order.get("tokenDate") == null || order.get("paidAt") == null) {
       throw new AppException(400, "ORDER_NOT_PAID", "Cannot print coupons for an unpaid order");
     }
