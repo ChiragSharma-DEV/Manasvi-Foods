@@ -137,9 +137,23 @@ public class OrderFulfillmentService {
             + "estimated_ready_at = ?, updated_at = ? WHERE id = ? AND tenant_id = ?",
         tokenDate, tokenNo, now, estReadyAt, now, orderId, tenantId);
 
-    List<Map<String, Object>> items = jdbc.queryForList(
+    List<Map<String, Object>> allItems = jdbc.queryForList(
         "SELECT * FROM order_items WHERE order_id = ? AND tenant_id = ? ORDER BY id ASC",
         orderId, tenantId).stream().map(orderService::mapOrderItemRow).toList();
+    // For mixed orders, print only kitchen-prepared items on the kitchen/collect coupons.
+    List<Map<String, Object>> couponItems = allItems.stream()
+        .filter(i -> !Boolean.TRUE.equals(i.get("isInstant")))
+        .toList();
+    if (couponItems.isEmpty()) {
+      couponItems = allItems;
+    }
+    int couponSubtotalPaise = couponItems.stream()
+        .mapToInt(i -> ((Number) i.get("lineTotalPaise")).intValue())
+        .sum();
+    int couponTaxPaise = gstRateBps > 0 ? Math.round((couponSubtotalPaise * gstRateBps) / 10000.0f) : 0;
+    int couponCgstPaise = couponTaxPaise / 2;
+    int couponSgstPaise = couponTaxPaise - couponCgstPaise;
+    int couponTotalPaise = couponSubtotalPaise + couponTaxPaise;
 
     for (String couponType : List.of("ORDER", "COLLECT")) {
       String couponId = UUID.randomUUID().toString();
@@ -152,8 +166,8 @@ public class OrderFulfillmentService {
 
       String payloadJson = ThermalReceiptBuilder.buildPrintPayloadJson(
           mapper, cfg.name(), cfg.gstNumber(), orderId, couponType, tokenDate, tokenNo, qrCode,
-          studentName, pickupSlotLabel, items, subtotalPaise, cgstPaise, sgstPaise, taxPaise,
-          gstRateBps, totalPaise, now);
+          studentName, pickupSlotLabel, couponItems, couponSubtotalPaise, couponCgstPaise,
+          couponSgstPaise, couponTaxPaise, gstRateBps, couponTotalPaise, now);
 
       if (db.getDialect() == DbDialect.POSTGRES) {
         jdbc.update(
@@ -574,7 +588,7 @@ public class OrderFulfillmentService {
 
     db.withTenantTransaction(tid, jdbc -> {
       List<Map<String, Object>> rows = jdbc.queryForList(
-          "SELECT id, student_id, status, requires_coupon FROM orders WHERE id = ? AND tenant_id = ?",
+          "SELECT id, student_id, status, requires_coupon, instant_status FROM orders WHERE id = ? AND tenant_id = ?",
           orderId, tid);
       if (rows.isEmpty()) {
         throw new AppException(404, "ORDER_NOT_FOUND", "Order not found");
@@ -594,22 +608,35 @@ public class OrderFulfillmentService {
       }
 
       boolean requiresCoupon = ord.get("requires_coupon") == null || orderService.toBool(ord.get("requires_coupon"));
-      if (requiresCoupon) {
+      String instantStatus = ord.get("instant_status") != null ? String.valueOf(ord.get("instant_status")) : (requiresCoupon ? "NONE" : "PENDING");
+      if ("NONE".equals(instantStatus)) {
         throw new AppException(
-            400, "COUPON_REQUIRED", "This order requires a coupon QR scan at the pickup counter");
+            400, "COUPON_REQUIRED", "This order has no instant items and requires a coupon QR scan");
       }
 
-      int updated = jdbc.update(
-          "UPDATE orders SET status = 'COLLECTED', collected_at = ?, updated_at = ? "
-              + "WHERE id = ? AND tenant_id = ? AND requires_coupon = ? AND status = 'PAID'",
-          now, now, orderId, tid, orderService.dbBool(false));
+      int updated;
+      if (!requiresCoupon) {
+        updated = jdbc.update(
+            "UPDATE orders SET instant_status = 'DONE', instant_collected_at = ?, "
+                + "status = 'COLLECTED', collected_at = ?, updated_at = ? "
+                + "WHERE id = ? AND tenant_id = ? AND requires_coupon = ? AND instant_status = 'PENDING' AND status = 'PAID'",
+            now, now, now, orderId, tid, orderService.dbBool(false));
+      } else {
+        // Mixed order: mark ONLY the instant portion DONE; kitchen portion continues independently.
+        updated = jdbc.update(
+            "UPDATE orders SET instant_status = 'DONE', instant_collected_at = ?, updated_at = ? "
+                + "WHERE id = ? AND tenant_id = ? AND instant_status = 'PENDING' "
+                + "AND status IN ('PAID', 'PREPARING', 'READY', 'COLLECTED')",
+            now, now, orderId, tid);
+      }
+
       if (updated == 0) {
         String status = String.valueOf(ord.get("status"));
-        if ("COLLECTED".equals(status)) {
-          throw new AppException(409, "ALREADY_HANDED_OVER", "This order has already been marked DONE");
+        if ("DONE".equals(instantStatus) || (!requiresCoupon && "COLLECTED".equals(status))) {
+          throw new AppException(409, "ALREADY_HANDED_OVER", "DONE has already been tapped for these instant items");
         }
         if ("CANCELLED".equals(status)) {
-          throw new AppException(409, "ORDER_CANCELLED", "This order was cancelled/refunded");
+          throw new AppException(409, "ORDER_CANCELLED", "This order was cancelled");
         }
         throw new AppException(
             409, "ORDER_NOT_PAID", "Order must be PAID before marking DONE (current status: " + status + ")");
@@ -618,7 +645,8 @@ public class OrderFulfillmentService {
     });
 
     Map<String, Object> updated = orderService.getOrderById(orderId, false, tid);
-    realtimeBus.publish("order.updated", tid, orderId, "COLLECTED", null);
+    Integer tokenNo = updated.get("tokenNo") instanceof Number n ? n.intValue() : null;
+    realtimeBus.publish("order.updated", tid, orderId, String.valueOf(updated.get("status")), tokenNo);
     return updated;
   }
 }

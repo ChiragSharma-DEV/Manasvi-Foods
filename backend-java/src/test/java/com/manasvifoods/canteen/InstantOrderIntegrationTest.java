@@ -166,7 +166,7 @@ class InstantOrderIntegrationTest {
     assertThat(ok).isEqualTo(1);
     assertThat(conflict).isEqualTo(4);
 
-    // 2. Mixed cart (Masala Dosa + Samosa) -> STILL issues token + 2 coupons + 2 print jobs
+    // 2. Mixed cart (Masala Dosa + Samosa) -> splits into instant copy (PENDING) + kitchen copy (token + 2 coupons + kitchen-only print payload)
     MvcResult mixedRes = mockMvc.perform(post("/api/orders")
             .contentType(MediaType.APPLICATION_JSON)
             .content(mapper.writeValueAsString(Map.of(
@@ -176,6 +176,7 @@ class InstantOrderIntegrationTest {
                     Map.of("menuItemId", samosaId, "quantity", 1))))))
         .andExpect(status().isCreated())
         .andExpect(jsonPath("$.order.requiresCoupon").value(true))
+        .andExpect(jsonPath("$.order.instantStatus").value("PENDING"))
         .andReturn();
     JsonNode mixedJson = mapper.readTree(mixedRes.getResponse().getContentAsString());
     String mixedOrderId = mixedJson.get("order").get("id").asText();
@@ -187,12 +188,55 @@ class InstantOrderIntegrationTest {
             .content(mapper.writeValueAsString(Map.of("gatewayOrderId", mixedGwId))))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.order.requiresCoupon").value(true))
+        .andExpect(jsonPath("$.order.instantStatus").value("PENDING"))
         .andExpect(jsonPath("$.order.tokenNo").value(1))
         .andExpect(jsonPath("$.order.coupons.length()").value(2));
 
-    // Handover endpoint must reject normal coupon orders
+    // Verify kitchen/collect print payloads contain ONLY Masala Dosa (NOT Samosa!)
+    List<String> payloads = db.jdbc().queryForList(
+        "SELECT payload_json FROM print_jobs WHERE order_id = ?", String.class, mixedOrderId);
+    assertThat(payloads).hasSize(2);
+    for (String pj : payloads) {
+      assertThat(pj).contains("Masala Dosa").doesNotContain("Samosa");
+    }
+
+    // Staff taps DONE once for the instant Samosa copy -> instantStatus becomes DONE, kitchen stays PAID!
     mockMvc.perform(post("/api/orders/" + mixedOrderId + "/handover")
             .header("X-Order-Token", mixedToken))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.order.instantStatus").value("DONE"))
+        .andExpect(jsonPath("$.order.status").value("PAID"))
+        .andExpect(jsonPath("$.order.instantCollectedAt").isNotEmpty());
+
+    // Tapping DONE a second time is permanently rejected (409 ALREADY_HANDED_OVER)
+    mockMvc.perform(post("/api/orders/" + mixedOrderId + "/handover")
+            .header("X-Order-Token", mixedToken))
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.error").value("ALREADY_HANDED_OVER"));
+
+    // Kitchen worker taps Preparing on the kitchen copy directly
+    mockMvc.perform(patch("/api/staff/orders/" + mixedOrderId + "/status")
+            .header("Authorization", "Bearer " + staffToken)
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"status\":\"PREPARING\"}"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.order.status").value("PREPARING"))
+        .andExpect(jsonPath("$.order.instantStatus").value("DONE"));
+
+    // Pure kitchen order (Masala Dosa only) -> instantStatus=NONE, /handover rejected (400 COUPON_REQUIRED)
+    MvcResult kitchenOnlyRes = mockMvc.perform(post("/api/orders")
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(mapper.writeValueAsString(Map.of(
+                "studentName", "Dosa Only",
+                "items", List.of(Map.of("menuItemId", dosaId, "quantity", 1))))))
+        .andExpect(status().isCreated())
+        .andExpect(jsonPath("$.order.instantStatus").value("NONE"))
+        .andReturn();
+    JsonNode kJson = mapper.readTree(kitchenOnlyRes.getResponse().getContentAsString());
+    String kOrderId = kJson.get("order").get("id").asText();
+    String kToken = kJson.get("orderAccessToken").asText();
+    mockMvc.perform(post("/api/orders/" + kOrderId + "/handover")
+            .header("X-Order-Token", kToken))
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.error").value("COUPON_REQUIRED"));
 

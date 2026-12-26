@@ -43,6 +43,7 @@ export interface OrderItem {
   unitPricePaise: number;
   quantity: number;
   lineTotalPaise: number;
+  isInstant?: boolean;
 }
 
 export interface Coupon {
@@ -89,6 +90,8 @@ export interface Order {
   tokenDate: string | null;
   tokenNo: number | null;
   requiresCoupon?: boolean;
+  instantStatus?: 'NONE' | 'PENDING' | 'DONE';
+  instantCollectedAt?: string | null;
   pickupSlotId: string | null;
   pickupSlotLabel: string | null;
   estimatedReadyAt: string | null;

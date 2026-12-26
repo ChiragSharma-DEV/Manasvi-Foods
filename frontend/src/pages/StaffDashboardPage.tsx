@@ -189,20 +189,6 @@ export function StaffDashboardPage({
     }
   };
 
-  const handleCancelRefund = async (orderId: string, tokenNo: number | null) => {
-    setFeedback(null);
-    try {
-      const res = await api.cancelRefundOrderByStaff(token, orderId, 'Cancelled at counter');
-      setFeedback({
-        type: 'success',
-        text: `Token #${tokenNo ?? '?'} cancelled (${res.order.refundStatus}). Coupons invalidated.`,
-      });
-      await refreshAll();
-    } catch (err) {
-      setFeedback({ type: 'error', text: (err as Error).message });
-    }
-  };
-
   const handleVerifyLookup = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!verifyInput.trim()) return;
@@ -328,12 +314,20 @@ export function StaffDashboardPage({
               {order.studentName} • {waitMin}m ago
             </div>
             {order.pickupSlotLabel && <Badge tone="PAID">{order.pickupSlotLabel}</Badge>}
+            {order.requiresCoupon !== false && order.instantStatus && order.instantStatus !== 'NONE' && (
+              <Badge tone={order.instantStatus === 'DONE' ? 'COLLECTED' : 'PREPARING'}>
+                {order.instantStatus === 'DONE' ? '⚡ Instant: ✓ Done' : '⚡ Instant: Pending'}
+              </Badge>
+            )}
           </div>
           <Badge tone={order.status}>{order.status}</Badge>
         </div>
 
         <div className="card" style={{ background: 'var(--surface-alt)', padding: 10 }}>
-          {order.items.map((item) => (
+          {(order.requiresCoupon !== false && order.items.some((i) => !i.isInstant)
+            ? order.items.filter((i) => !i.isInstant)
+            : order.items
+          ).map((item) => (
             <div key={item.id} className="row">
               <span>
                 <strong>{item.quantity}×</strong> {item.itemName}
@@ -369,15 +363,6 @@ export function StaffDashboardPage({
             {order.requiresCoupon !== false && order.status === 'READY' && (
               <Button variant="dark" size="sm" onClick={() => handleStatusChange(order.id, 'COLLECTED')}>
                 Mark COLLECTED
-              </Button>
-            )}
-            {(order.status === 'PAID' || order.status === 'PREPARING' || order.status === 'READY') && (
-              <Button
-                variant="danger"
-                size="sm"
-                onClick={() => void handleCancelRefund(order.id, order.tokenNo)}
-              >
-                Refund
               </Button>
             )}
           </div>

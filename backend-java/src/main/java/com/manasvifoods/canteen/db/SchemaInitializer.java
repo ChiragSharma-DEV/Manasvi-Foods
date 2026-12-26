@@ -58,6 +58,9 @@ public class SchemaInitializer {
         executeSqlScript(jdbc, new ClassPathResource("db/sqlite-schema.sql"));
         ensureSqliteColumn(jdbc, "menu_items", "is_instant", "INTEGER NOT NULL DEFAULT 0");
         ensureSqliteColumn(jdbc, "orders", "requires_coupon", "INTEGER NOT NULL DEFAULT 1");
+        ensureSqliteColumn(jdbc, "orders", "instant_status", "TEXT NOT NULL DEFAULT 'NONE'");
+        ensureSqliteColumn(jdbc, "orders", "instant_collected_at", "TEXT");
+        ensureSqliteColumn(jdbc, "order_items", "is_instant", "INTEGER NOT NULL DEFAULT 0");
       } catch (Exception ex) {
         throw new IllegalStateException("SQLite schema initialization failed", ex);
       }
@@ -80,6 +83,9 @@ public class SchemaInitializer {
         executeSqlScript(jdbc, new ClassPathResource("db/postgres-schema.sql"));
         jdbc.execute("ALTER TABLE menu_items ADD COLUMN IF NOT EXISTS is_instant BOOLEAN NOT NULL DEFAULT FALSE");
         jdbc.execute("ALTER TABLE orders ADD COLUMN IF NOT EXISTS requires_coupon BOOLEAN NOT NULL DEFAULT TRUE");
+        jdbc.execute("ALTER TABLE orders ADD COLUMN IF NOT EXISTS instant_status TEXT NOT NULL DEFAULT 'NONE'");
+        jdbc.execute("ALTER TABLE orders ADD COLUMN IF NOT EXISTS instant_collected_at TIMESTAMPTZ");
+        jdbc.execute("ALTER TABLE order_items ADD COLUMN IF NOT EXISTS is_instant BOOLEAN NOT NULL DEFAULT FALSE");
         executePostgresRlsBlock(jdbc, new ClassPathResource("db/postgres-rls.sql"));
         for (String table : RLS_TABLES) {
           jdbc.execute("ALTER TABLE " + table + " ENABLE ROW LEVEL SECURITY");

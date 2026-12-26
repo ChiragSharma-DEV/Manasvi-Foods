@@ -129,15 +129,17 @@ test.describe('Manasvi Foods Browser E2E', () => {
     await expect(page.getByText(/Last Cash Order: Token #\d+/i)).toBeVisible();
   });
 
-  test('cancel/refund: student cancels PAID order and receives refund confirmation', async ({ page }) => {
-    await placeStudentOrder(page, 'Cancel Tester', 'Idli Vada Combo');
+  test('no refund buttons shown to student or staff', async ({ page }) => {
+    const tokenLabel = await placeStudentOrder(page, 'No Refund Tester', 'Idli Vada Combo');
+    await expect(page.getByRole('button', { name: /Cancel & Refund/i })).toHaveCount(0);
 
-    await page.getByRole('button', { name: /Cancel & Refund/i }).click();
-    await expect(page.getByText(/Order Cancelled/i)).toBeVisible();
-    await expect(page.getByText(/Refund of/i)).toBeVisible();
+    await loginAsStaff(page);
+    const tokenCard = page.locator('.kanban-col .card', { hasText: `Token ${tokenLabel}` });
+    await expect(tokenCard).toBeVisible();
+    await expect(tokenCard.getByRole('button', { name: 'Refund' })).toHaveCount(0);
   });
 
-  test('instant order (Samosa): no coupon issued, staff taps DONE from student phone', async ({ page }) => {
+  test('instant order (Samosa): no coupon issued, staff taps DONE once from student phone', async ({ page }) => {
     await page.goto('/');
     await expect(page.getByRole('banner').getByText('Manasvi Foods')).toBeVisible();
 
@@ -154,11 +156,49 @@ test.describe('Manasvi Foods Browser E2E', () => {
 
     await expect(page.getByText('STUDENT COPY (COLLECT COUPON)')).toHaveCount(0);
     await expect(page.getByText('Transaction Receipt')).toBeVisible();
+    await expect(page.getByRole('button', { name: /Cancel & Refund/i })).toHaveCount(0);
     await page.getByRole('button', { name: /Staff Only: DONE/i }).click();
     await expect(page.getByText('Staff Confirmation Required')).toBeVisible();
     await page.getByRole('button', { name: /Confirm DONE/i }).click();
 
     await expect(page.getByText('✓ DONE', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: /Staff Only: DONE/i })).toHaveCount(0);
     await expect(page.getByText(/Handed over at/i)).toBeVisible();
+  });
+
+  test('mixed order (Samosa + Masala Dosa): splits into instant DONE copy and kitchen PREPARING queue', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.getByRole('banner').getByText('Manasvi Foods')).toBeVisible();
+
+    await page.locator('.menu-card', { hasText: 'Samosa Plate' }).getByRole('button', { name: /\+ Add/i }).click();
+    await page.locator('.menu-card', { hasText: 'Masala Dosa' }).getByRole('button', { name: /\+ Add/i }).click();
+    await page.getByRole('button', { name: /View Cart & Pay/i }).click();
+
+    await expect(page.getByText(/Split order:/i)).toBeVisible();
+    await page.getByPlaceholder('e.g. Aarav Sharma').fill('Mixed Student');
+    await page.getByRole('button', { name: /Proceed to Pay/i }).click();
+    await page.getByRole('button', { name: /Simulate UPI Payment Success/i }).click();
+
+    // Student sees Copy 1 (Instant Samosa with DONE button) + Copy 2 (Kitchen Masala Dosa with Token & QR)
+    await expect(page.getByText(/COPY 1 OF 2/i)).toBeVisible();
+    await expect(page.getByText(/COPY 2 OF 2/i)).toBeVisible();
+    const tokenLabel = (await page.locator('.token-number').nth(1).innerText()).trim();
+    expect(tokenLabel).toMatch(/^#\d+$/);
+
+    // Staff taps DONE once for Samosa copy
+    await page.getByRole('button', { name: /Staff Only: DONE/i }).click();
+    await page.getByRole('button', { name: /Confirm DONE/i }).click();
+    await expect(page.getByText('✓ DONE', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: /Staff Only: DONE/i })).toHaveCount(0);
+
+    // Kitchen staff immediately sees Masala Dosa (only) in PAID queue with Instant: ✓ Done badge and taps Start Preparing
+    await loginAsStaff(page);
+    const kitchenCard = page.locator('.kanban-col .card', { hasText: `Token ${tokenLabel}` });
+    await expect(kitchenCard).toBeVisible();
+    await expect(kitchenCard.getByText('Masala Dosa')).toBeVisible();
+    await expect(kitchenCard.getByText('Samosa Plate')).toHaveCount(0);
+    await expect(kitchenCard.getByText(/Instant: ✓ Done/i)).toBeVisible();
+    await kitchenCard.getByRole('button', { name: 'Start Preparing' }).click();
+    await expect(page.locator('.kanban-col', { hasText: 'PREPARING' }).getByText(`Token ${tokenLabel}`)).toBeVisible();
   });
 });

@@ -46,6 +46,9 @@ export function CheckoutModal({
 }) {
   const { t } = useI18n();
   const isAllInstantCart = cartItems.length > 0 && cartItems.every(({ item }) => Boolean(item.isInstant));
+  const isMixedCart =
+    cartItems.some(({ item }) => Boolean(item.isInstant)) &&
+    cartItems.some(({ item }) => !item.isInstant);
 
   return (
     <Modal
@@ -59,6 +62,12 @@ export function CheckoutModal({
         <form className="stack" onSubmit={onSubmitOrder}>
           {isAllInstantCart && (
             <Toast type="success" message={`⚡ ${t('instantNoCouponHint')}`} />
+          )}
+          {isMixedCart && (
+            <Toast
+              type="info"
+              message="⚡ Split order: Instant items (Samosa/Poha/Kachori) get a one-tap DONE copy on your phone. Kitchen meals go straight to the kitchen with a token & coupon."
+            />
           )}
           <div className="card" style={{ background: 'var(--surface-alt)' }}>
             {cartItems.map(({ item, qty }) => (

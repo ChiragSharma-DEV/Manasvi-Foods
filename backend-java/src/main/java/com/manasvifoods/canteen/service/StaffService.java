@@ -188,9 +188,12 @@ public class StaffService {
     String finalOrderId = targetOrderId;
     String now = Instant.now().toString();
     int updated = db.withTenantTransaction(tid, jdbc -> jdbc.update(
-        "UPDATE orders SET status = 'COLLECTED', collected_at = ?, updated_at = ? "
+        "UPDATE orders SET status = 'COLLECTED', collected_at = ?, "
+            + "instant_status = CASE WHEN requires_coupon = ? AND instant_status = 'PENDING' THEN 'DONE' ELSE instant_status END, "
+            + "instant_collected_at = CASE WHEN requires_coupon = ? AND instant_status = 'PENDING' THEN ? ELSE instant_collected_at END, "
+            + "updated_at = ? "
             + "WHERE id = ? AND tenant_id = ? AND (status = 'READY' OR (status = 'PAID' AND requires_coupon = ?))",
-        now, now, finalOrderId, tid, orderService.dbBool(false)));
+        now, orderService.dbBool(false), orderService.dbBool(false), now, now, finalOrderId, tid, orderService.dbBool(false)));
 
     if (updated == 0) {
       Map<String, Object> existing = orderService.getOrderById(finalOrderId, false, tid);
@@ -265,7 +268,17 @@ public class StaffService {
     }
 
     String now = Instant.now().toString();
-    List<Map<String, Object>> items = (List<Map<String, Object>>) order.get("items");
+    List<Map<String, Object>> allItems = (List<Map<String, Object>>) order.get("items");
+    List<Map<String, Object>> kitchenItems = allItems.stream()
+        .filter(i -> !Boolean.TRUE.equals(i.get("isInstant")))
+        .toList();
+    List<Map<String, Object>> items = kitchenItems.isEmpty() ? allItems : kitchenItems;
+    int gstRateBps = ((Number) order.get("gstRateBps")).intValue();
+    int printSubtotal = items.stream().mapToInt(i -> ((Number) i.get("lineTotalPaise")).intValue()).sum();
+    int printTax = gstRateBps > 0 ? Math.round((printSubtotal * gstRateBps) / 10000.0f) : 0;
+    int printCgst = printTax / 2;
+    int printSgst = printTax - printCgst;
+    int printTotal = printSubtotal + printTax;
 
     List<Map<String, Object>> createdJobs = db.withTenantTransaction(tid, jdbc -> {
       TenantOrderConfig cfg = orderService.fetchTenantOrderConfig(jdbc, tid);
@@ -284,12 +297,12 @@ public class StaffService {
             String.valueOf(order.get("studentName")),
             (String) order.get("pickupSlotLabel"),
             items,
-            ((Number) order.get("subtotalPaise")).intValue(),
-            ((Number) order.get("cgstPaise")).intValue(),
-            ((Number) order.get("sgstPaise")).intValue(),
-            ((Number) order.get("taxPaise")).intValue(),
-            ((Number) order.get("gstRateBps")).intValue(),
-            ((Number) order.get("totalPaise")).intValue(),
+            printSubtotal,
+            printCgst,
+            printSgst,
+            printTax,
+            gstRateBps,
+            printTotal,
             String.valueOf(order.get("paidAt")));
         if (db.getDialect() == DbDialect.POSTGRES) {
           jdbc.update(

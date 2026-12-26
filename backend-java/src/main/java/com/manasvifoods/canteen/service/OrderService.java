@@ -275,8 +275,13 @@ public class OrderService {
           isInstant));
     }
 
-    // Mixed carts still print normal coupons; only all-instant carts skip tokens/coupons/printing.
-    boolean requiresCoupon = lineItems.stream().anyMatch(li -> !li.isInstant());
+    // Mixed orders split into two independent copies on one payment:
+    // instant items -> counter-grab DONE button on student phone;
+    // kitchen items -> token + coupons + immediate kitchen PREPARING queue.
+    boolean hasInstant = lineItems.stream().anyMatch(ValidatedLineItem::isInstant);
+    boolean hasKitchen = lineItems.stream().anyMatch(li -> !li.isInstant());
+    boolean requiresCoupon = hasKitchen;
+    String instantStatus = hasInstant ? "PENDING" : "NONE";
 
     TenantOrderConfig cfg = fetchTenantOrderConfig(jdbc, tenantId);
     int gstRateBps = cfg.gstRateBps();
@@ -287,19 +292,19 @@ public class OrderService {
 
     String cleanPhone = (studentPhone != null && !studentPhone.isBlank()) ? studentPhone.trim() : null;
     jdbc.update(
-        "INSERT INTO orders (id, tenant_id, student_id, student_name, student_phone, status, requires_coupon, "
+        "INSERT INTO orders (id, tenant_id, student_id, student_name, student_phone, status, requires_coupon, instant_status, "
             + "subtotal_paise, tax_paise, cgst_paise, sgst_paise, gst_rate_bps, total_paise, "
             + "pickup_slot_id, pickup_slot_label, created_at, updated_at) "
-            + "VALUES (?, ?, ?, ?, ?, 'PENDING_PAYMENT', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        orderId, tenantId, studentId, studentName.trim(), cleanPhone, dbBool(requiresCoupon),
+            + "VALUES (?, ?, ?, ?, ?, 'PENDING_PAYMENT', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        orderId, tenantId, studentId, studentName.trim(), cleanPhone, dbBool(requiresCoupon), instantStatus,
         subtotalPaise, taxPaise, cgstPaise, sgstPaise, gstRateBps, totalPaise,
         pickupSlotId, pickupSlotLabel, now, now);
 
     for (ValidatedLineItem li : lineItems) {
       jdbc.update(
-          "INSERT INTO order_items (id, tenant_id, order_id, menu_item_id, item_name, unit_price_paise, quantity, line_total_paise) "
-              + "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-          li.id(), tenantId, orderId, li.menuItemId(), li.itemName(), li.unitPricePaise(), li.quantity(), li.lineTotalPaise());
+          "INSERT INTO order_items (id, tenant_id, order_id, menu_item_id, item_name, unit_price_paise, quantity, line_total_paise, is_instant) "
+              + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          li.id(), tenantId, orderId, li.menuItemId(), li.itemName(), li.unitPricePaise(), li.quantity(), li.lineTotalPaise(), dbBool(li.isInstant()));
     }
 
     return new OrderTotals(subtotalPaise, taxPaise, cgstPaise, sgstPaise, gstRateBps, totalPaise, pickupSlotLabel, requiresCoupon);
@@ -479,6 +484,8 @@ public class OrderService {
     dto.put("tokenDate", o.get("token_date"));
     dto.put("tokenNo", o.get("token_no") != null ? ((Number) o.get("token_no")).intValue() : null);
     dto.put("requiresCoupon", o.get("requires_coupon") == null || toBool(o.get("requires_coupon")));
+    dto.put("instantStatus", o.get("instant_status") != null ? String.valueOf(o.get("instant_status")) : "NONE");
+    dto.put("instantCollectedAt", strOrNull(o.get("instant_collected_at")));
     dto.put("pickupSlotId", o.get("pickup_slot_id"));
     dto.put("pickupSlotLabel", o.get("pickup_slot_label"));
     dto.put("estimatedReadyAt", strOrNull(o.get("estimated_ready_at")));
@@ -516,6 +523,7 @@ public class OrderService {
     m.put("unitPricePaise", ((Number) r.get("unit_price_paise")).intValue());
     m.put("quantity", ((Number) r.get("quantity")).intValue());
     m.put("lineTotalPaise", ((Number) r.get("line_total_paise")).intValue());
+    m.put("isInstant", r.get("is_instant") != null && toBool(r.get("is_instant")));
     return m;
   }
 

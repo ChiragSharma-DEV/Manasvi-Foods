@@ -140,6 +140,8 @@ CREATE TABLE IF NOT EXISTS orders (
   token_date TEXT,
   token_no INTEGER,
   requires_coupon BOOLEAN NOT NULL DEFAULT TRUE,
+  instant_status TEXT NOT NULL DEFAULT 'NONE' CHECK (instant_status IN ('NONE', 'PENDING', 'DONE')),
+  instant_collected_at TIMESTAMPTZ,
   pickup_slot_id TEXT REFERENCES pickup_slots(id),
   pickup_slot_label TEXT,
   estimated_ready_at TIMESTAMPTZ,
@@ -167,7 +169,8 @@ CREATE TABLE IF NOT EXISTS order_items (
   item_name TEXT NOT NULL,
   unit_price_paise INTEGER NOT NULL CHECK (unit_price_paise > 0),
   quantity INTEGER NOT NULL CHECK (quantity > 0),
-  line_total_paise INTEGER NOT NULL CHECK (line_total_paise > 0)
+  line_total_paise INTEGER NOT NULL CHECK (line_total_paise > 0),
+  is_instant BOOLEAN NOT NULL DEFAULT FALSE
 );
 CREATE INDEX IF NOT EXISTS idx_order_items_order_id ON order_items(order_id);
 
