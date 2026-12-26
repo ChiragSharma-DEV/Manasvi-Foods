@@ -32,6 +32,8 @@ export function OrderStatusPage({
   const [confirmDoneOpen, setConfirmDoneOpen] = useState(false);
   const [markingDone, setMarkingDone] = useState(false);
   const [handoverError, setHandoverError] = useState<string | null>(null);
+  const [syncing, setSyncing] = useState(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const prevStatusRef = useRef<OrderStatus | null>(initialOrder?.status ?? null);
 
   const steps = [
@@ -46,6 +48,7 @@ export function OrderStatusPage({
     let active = true;
 
     const load = async () => {
+      if (active) setSyncing(true);
       try {
         const res = await api.getOrder(orderId);
         if (active) {
@@ -59,10 +62,13 @@ export function OrderStatusPage({
           }
           prevStatusRef.current = res.order.status;
           setOrder(res.order);
+          setLastSyncedAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
           setError(null);
         }
       } catch (err) {
         if (active) setError((err as Error).message);
+      } finally {
+        if (active) setSyncing(false);
       }
     };
 
@@ -206,6 +212,9 @@ export function OrderStatusPage({
               ? t('instantNoCouponHint')
               : order.cancelReason ?? ''}
         </div>
+        <div style={{ marginTop: 6, fontSize: '0.72rem', opacity: 0.78, fontWeight: 600 }}>
+          {syncing ? 'Syncing live status…' : lastSyncedAt ? `● Live · Saved ${lastSyncedAt}` : ''}
+        </div>
       </div>
 
       {handoverError && <Toast type="error" message={handoverError} />}
@@ -348,6 +357,9 @@ export function OrderStatusPage({
         )}
 
         {order.status !== 'CANCELLED' && <Stepper steps={steps} currentStep={order.status} />}
+        <div style={{ marginTop: 6, fontSize: '0.72rem', opacity: 0.78, fontWeight: 600 }}>
+          {syncing ? 'Syncing live status…' : lastSyncedAt ? `● Live · Saved ${lastSyncedAt}` : ''}
+        </div>
       </div>
 
       {order.status === 'CANCELLED' && (

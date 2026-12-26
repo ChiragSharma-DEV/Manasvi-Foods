@@ -67,11 +67,35 @@ export function StudentOrderPage({
     }
   });
   const [detailItem, setDetailItem] = useState<MenuItem | null>(null);
-  const [cart, setCart] = useState<Record<string, number>>({});
+  const [cart, setCart] = useState<Record<string, number>>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('mf_cart') || '{}') as Record<string, number>;
+      return saved && typeof saved === 'object' ? saved : {};
+    } catch {
+      return {};
+    }
+  });
   const [checkoutOpen, setCheckoutOpen] = useState(false);
-  const [studentName, setStudentName] = useState(student?.name ?? '');
-  const [studentPhone, setStudentPhone] = useState(student?.phone ?? '');
+  const [studentName, setStudentName] = useState(() => {
+    if (student?.name) return student.name;
+    try {
+      const d = JSON.parse(localStorage.getItem('mf_student_draft') || '{}') as { name?: string };
+      return d.name ?? '';
+    } catch {
+      return '';
+    }
+  });
+  const [studentPhone, setStudentPhone] = useState(() => {
+    if (student?.phone) return student.phone;
+    try {
+      const d = JSON.parse(localStorage.getItem('mf_student_draft') || '{}') as { phone?: string };
+      return d.phone ?? '';
+    } catch {
+      return '';
+    }
+  });
   const [selectedSlotId, setSelectedSlotId] = useState<string>('');
+  const [cartSavedAt, setCartSavedAt] = useState<string | null>(null);
   const [pendingOrder, setPendingOrder] = useState<Order | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
@@ -90,6 +114,30 @@ export function StudentOrderPage({
       setPastOrders([]);
     }
   }, [student, studentToken]);
+
+  useEffect(() => {
+    try {
+      if (Object.keys(cart).length > 0) {
+        localStorage.setItem('mf_cart', JSON.stringify(cart));
+        setCartSavedAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+      } else {
+        localStorage.removeItem('mf_cart');
+        setCartSavedAt(null);
+      }
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [cart]);
+
+  useEffect(() => {
+    try {
+      if (studentName || studentPhone) {
+        localStorage.setItem('mf_student_draft', JSON.stringify({ name: studentName, phone: studentPhone }));
+      }
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [studentName, studentPhone]);
 
   useEffect(() => {
     if (reorderCart) {
@@ -621,6 +669,11 @@ export function StudentOrderPage({
               {cartSummary.count} {cartSummary.count === 1 ? 'item' : 'items'}
             </strong>{' '}
             • {formatRupees(cartSummary.totalPaise)}
+            {cartSavedAt && (
+              <div style={{ fontSize: '0.7rem', opacity: 0.85, fontWeight: 600 }}>
+                ✓ Draft saved {cartSavedAt}
+              </div>
+            )}
           </div>
           <Button
             size="sm"

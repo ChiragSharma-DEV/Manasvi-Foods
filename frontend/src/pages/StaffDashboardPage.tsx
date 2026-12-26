@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, formatRupees } from '../api';
-import { Badge, Button, Card, EmptyState, Toast } from '../components/ui';
+import { Badge, Button, Card, EmptyState, Skeleton, Toast } from '../components/ui';
 import { useI18n } from '../i18n/translations';
 import { AuthUser, DailySummary, MenuItem, Order, PrintJob } from '../types';
 import { playNotificationChime } from '../utils/alerts';
@@ -93,11 +93,20 @@ export function StaffDashboardPage({
   const [lastCashOrder, setLastCashOrder] = useState<Order | null>(null);
   const [verifyInput, setVerifyInput] = useState('');
   const [verifiedOrder, setVerifiedOrder] = useState<Order | null>(null);
+  const [initialLoading, setInitialLoading] = useState(true);
+  const [syncing, setSyncing] = useState(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [busyJobId, setBusyJobId] = useState<string | null>(null);
+  const [lookupLoading, setLookupLoading] = useState(false);
+  const [collectingVerified, setCollectingVerified] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const scannerInputRef = useRef<HTMLInputElement>(null);
   const prevPaidCountRef = useRef<number | null>(null);
 
   const refreshAll = async () => {
+    setSyncing(true);
     try {
       const [qRes, pRes, sRes, mRes, aRes] = await Promise.all([
         api.getQueue(token),
@@ -117,8 +126,12 @@ export function StaffDashboardPage({
       setSummary(sRes.summary);
       setMenuItems(mRes.items);
       setAgentOnline(aRes.online);
+      setLastSyncedAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
     } catch (err) {
       setFeedback({ type: 'error', text: (err as Error).message });
+    } finally {
+      setInitialLoading(false);
+      setSyncing(false);
     }
   };
 
@@ -173,6 +186,8 @@ export function StaffDashboardPage({
   );
 
   const handleStatusChange = async (orderId: string, nextStatus: 'PREPARING' | 'READY' | 'COLLECTED') => {
+    setBusyOrderId(orderId);
+    setBusyAction(nextStatus);
     setFeedback(null);
     try {
       const res = await api.updateOrderStatus(token, orderId, nextStatus);
@@ -180,18 +195,22 @@ export function StaffDashboardPage({
         type: 'success',
         text:
           res.order.requiresCoupon === false
-            ? `Instant order marked ${res.order.status}`
-            : `Token #${res.order.tokenNo} marked ${res.order.status}`,
+            ? `Saved: Instant order marked ${res.order.status}`
+            : `Saved: Token #${res.order.tokenNo} marked ${res.order.status}`,
       });
       await refreshAll();
     } catch (err) {
       setFeedback({ type: 'error', text: (err as Error).message });
+    } finally {
+      setBusyOrderId(null);
+      setBusyAction(null);
     }
   };
 
   const handleVerifyLookup = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!verifyInput.trim()) return;
+    setLookupLoading(true);
     setFeedback(null);
     try {
       const res = await api.verifyLookup(token, verifyInput.trim());
@@ -199,11 +218,14 @@ export function StaffDashboardPage({
     } catch (err) {
       setVerifiedOrder(null);
       setFeedback({ type: 'error', text: (err as Error).message });
+    } finally {
+      setLookupLoading(false);
     }
   };
 
   const handleCollectVerified = async () => {
     if (!verifiedOrder) return;
+    setCollectingVerified(true);
     setFeedback(null);
     try {
       const inputTrimmed = verifyInput.trim();
@@ -217,15 +239,19 @@ export function StaffDashboardPage({
       scannerInputRef.current?.focus();
       setFeedback({
         type: 'success',
-        text: `Token #${res.order.tokenNo} verified & marked COLLECTED!`,
+        text: `Saved: Token #${res.order.tokenNo} verified & marked COLLECTED!`,
       });
       await refreshAll();
     } catch (err) {
       setFeedback({ type: 'error', text: (err as Error).message });
+    } finally {
+      setCollectingVerified(false);
     }
   };
 
   const handleReprint = async (orderId: string) => {
+    setBusyOrderId(orderId);
+    setBusyAction('REPRINT');
     setFeedback(null);
     try {
       await api.reprintOrder(token, orderId);
@@ -233,17 +259,23 @@ export function StaffDashboardPage({
       await refreshAll();
     } catch (err) {
       setFeedback({ type: 'error', text: (err as Error).message });
+    } finally {
+      setBusyOrderId(null);
+      setBusyAction(null);
     }
   };
 
   const handleRetryJob = async (jobId: string) => {
+    setBusyJobId(jobId);
     setFeedback(null);
     try {
       await api.retryPrintJob(token, jobId);
-      setFeedback({ type: 'success', text: 'Print job re-queued.' });
+      setFeedback({ type: 'success', text: 'Saved: Print job re-queued.' });
       await refreshAll();
     } catch (err) {
       setFeedback({ type: 'error', text: (err as Error).message });
+    } finally {
+      setBusyJobId(null);
     }
   };
 
@@ -341,28 +373,57 @@ export function StaffDashboardPage({
           <strong>{formatRupees(order.totalPaise)}</strong>
           <div className="row" style={{ gap: 6 }}>
             {order.requiresCoupon !== false && (
-              <Button variant="outline" size="sm" onClick={() => handleReprint(order.id)}>
-                Reprint
+              <Button
+                variant="outline"
+                size="sm"
+                loading={busyOrderId === order.id && busyAction === 'REPRINT'}
+                disabled={busyOrderId === order.id}
+                onClick={() => handleReprint(order.id)}
+              >
+                {busyOrderId === order.id && busyAction === 'REPRINT' ? 'Queueing…' : 'Reprint'}
               </Button>
             )}
             {order.requiresCoupon === false && order.status === 'PAID' && (
-              <Button variant="green" size="sm" onClick={() => handleStatusChange(order.id, 'COLLECTED')}>
-                Mark Handed Over
+              <Button
+                variant="green"
+                size="sm"
+                loading={busyOrderId === order.id && busyAction === 'COLLECTED'}
+                disabled={busyOrderId === order.id}
+                onClick={() => handleStatusChange(order.id, 'COLLECTED')}
+              >
+                {busyOrderId === order.id && busyAction === 'COLLECTED' ? 'Saving…' : 'Mark Handed Over'}
               </Button>
             )}
             {order.requiresCoupon !== false && order.status === 'PAID' && (
-              <Button size="sm" onClick={() => handleStatusChange(order.id, 'PREPARING')}>
-                Start Preparing
+              <Button
+                size="sm"
+                loading={busyOrderId === order.id && busyAction === 'PREPARING'}
+                disabled={busyOrderId === order.id}
+                onClick={() => handleStatusChange(order.id, 'PREPARING')}
+              >
+                {busyOrderId === order.id && busyAction === 'PREPARING' ? 'Saving…' : 'Start Preparing'}
               </Button>
             )}
             {order.requiresCoupon !== false && (order.status === 'PAID' || order.status === 'PREPARING') && (
-              <Button variant="green" size="sm" onClick={() => handleStatusChange(order.id, 'READY')}>
-                Mark READY
+              <Button
+                variant="green"
+                size="sm"
+                loading={busyOrderId === order.id && busyAction === 'READY'}
+                disabled={busyOrderId === order.id}
+                onClick={() => handleStatusChange(order.id, 'READY')}
+              >
+                {busyOrderId === order.id && busyAction === 'READY' ? 'Saving…' : 'Mark READY'}
               </Button>
             )}
             {order.requiresCoupon !== false && order.status === 'READY' && (
-              <Button variant="dark" size="sm" onClick={() => handleStatusChange(order.id, 'COLLECTED')}>
-                Mark COLLECTED
+              <Button
+                variant="dark"
+                size="sm"
+                loading={busyOrderId === order.id && busyAction === 'COLLECTED'}
+                disabled={busyOrderId === order.id}
+                onClick={() => handleStatusChange(order.id, 'COLLECTED')}
+              >
+                {busyOrderId === order.id && busyAction === 'COLLECTED' ? 'Saving…' : 'Mark COLLECTED'}
               </Button>
             )}
           </div>
@@ -384,6 +445,9 @@ export function StaffDashboardPage({
               {agentOnline ? '● Printer Online' : '● Printer Offline'}
             </Badge>
           )}
+          <Badge tone={syncing ? 'PREPARING' : 'COLLECTED'}>
+            {syncing ? 'Syncing…' : lastSyncedAt ? `✓ Synced ${lastSyncedAt}` : 'Loading…'}
+          </Badge>
         </div>
         <div className="row" style={{ gap: 8 }}>
           <button
@@ -446,8 +510,8 @@ export function StaffDashboardPage({
             value={verifyInput}
             onChange={(e) => setVerifyInput(e.target.value)}
           />
-          <Button variant="dark" type="submit">
-            {t('lookup')}
+          <Button variant="dark" type="submit" loading={lookupLoading} disabled={lookupLoading}>
+            {lookupLoading ? 'Checking…' : t('lookup')}
           </Button>
         </form>
 
@@ -475,14 +539,17 @@ export function StaffDashboardPage({
                 </Button>
                 <Button
                   variant="green"
-                  disabled={verifiedOrder.status !== 'READY'}
+                  loading={collectingVerified}
+                  disabled={verifiedOrder.status !== 'READY' || collectingVerified}
                   onClick={handleCollectVerified}
                 >
-                  {verifiedOrder.status === 'COLLECTED'
-                    ? 'Already Collected'
-                    : verifiedOrder.status === 'READY'
-                      ? 'Confirm & Mark COLLECTED'
-                      : `Not Ready (${verifiedOrder.status})`}
+                  {collectingVerified
+                    ? 'Saving…'
+                    : verifiedOrder.status === 'COLLECTED'
+                      ? 'Already Collected'
+                      : verifiedOrder.status === 'READY'
+                        ? 'Confirm & Mark COLLECTED'
+                        : `Not Ready (${verifiedOrder.status})`}
                 </Button>
               </div>
             </div>
@@ -492,7 +559,9 @@ export function StaffDashboardPage({
 
       {subTab === 'queue' && (
         <div className="stack">
-          {paidOrders.length + preparingOrders.length + readyOrders.length === 0 ? (
+          {initialLoading ? (
+            <Skeleton count={3} height={96} />
+          ) : paidOrders.length + preparingOrders.length + readyOrders.length === 0 ? (
             <EmptyState
               icon="✅"
               title={t('emptyQueueTitle')}
@@ -650,8 +719,13 @@ export function StaffDashboardPage({
                 <div className="row" style={{ gap: 8 }}>
                   <Badge tone={job.status}>{job.status}</Badge>
                   {(job.status === 'FAILED' || job.status === 'PENDING') && (
-                    <Button size="sm" onClick={() => handleRetryJob(job.id)}>
-                      Retry Now
+                    <Button
+                      size="sm"
+                      loading={busyJobId === job.id}
+                      disabled={busyJobId === job.id}
+                      onClick={() => handleRetryJob(job.id)}
+                    >
+                      {busyJobId === job.id ? 'Retrying…' : 'Retry Now'}
                     </Button>
                   )}
                 </div>

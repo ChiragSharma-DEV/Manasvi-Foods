@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, formatRupees } from '../api';
+import { Skeleton } from '../components/ui';
 import {
   AuditLog,
   AuthUser,
@@ -50,12 +51,38 @@ export function AdminMenuPage({ token, user }: { token: string; user: AuthUser }
   const [newOwnerUser, setNewOwnerUser] = useState('');
   const [newOwnerPass, setNewOwnerPass] = useState('');
 
+  // Loading & Save states
+  const [loadingMenu, setLoadingMenu] = useState(true);
+  const [loadingAnalytics, setLoadingAnalytics] = useState(false);
+  const [loadingReports, setLoadingReports] = useState(false);
+  const [loadingSettings, setLoadingSettings] = useState(false);
+  const [loadingAudit, setLoadingAudit] = useState(false);
+  const [loadingPlatform, setLoadingPlatform] = useState(false);
+  const [savingMenu, setSavingMenu] = useState(false);
+  const [togglingItemId, setTogglingItemId] = useState<string | null>(null);
+  const [resettingStock, setResettingStock] = useState(false);
+  const [savingSettings, setSavingSettings] = useState(false);
+  const [settingsDirty, setSettingsDirty] = useState(false);
+  const [lastMenuSavedAt, setLastMenuSavedAt] = useState<string | null>(null);
+  const [lastSettingsSavedAt, setLastSettingsSavedAt] = useState<string | null>(null);
+  const [creatingAgent, setCreatingAgent] = useState(false);
+  const [exportingCsv, setExportingCsv] = useState(false);
+  const [creatingTenant, setCreatingTenant] = useState(false);
+
   const loadMenu = async () => {
-    const res = await api.getMenu();
-    setItems(res.items);
+    setLoadingMenu(true);
+    try {
+      const res = await api.getMenu();
+      setItems(res.items);
+    } catch (err) {
+      setFeedback({ type: 'error', text: (err as Error).message });
+    } finally {
+      setLoadingMenu(false);
+    }
   };
 
   const loadAuditLogs = async () => {
+    setLoadingAudit(true);
     try {
       const res = await api.getAuditLogs(token, {
         action: auditActionFilter || undefined,
@@ -65,28 +92,37 @@ export function AdminMenuPage({ token, user }: { token: string; user: AuthUser }
       setAuditLogs(res.logs);
     } catch (err) {
       setFeedback({ type: 'error', text: (err as Error).message });
+    } finally {
+      setLoadingAudit(false);
     }
   };
 
   const loadAnalytics = async () => {
+    setLoadingAnalytics(true);
     try {
       const res = await api.getOwnerAnalytics(token);
       setAnalytics(res.analytics);
     } catch (err) {
       setFeedback({ type: 'error', text: (err as Error).message });
+    } finally {
+      setLoadingAnalytics(false);
     }
   };
 
   const loadReport = async (range = reportRange) => {
+    setLoadingReports(true);
     try {
       const res = await api.getSalesReport(token, range);
       setReport(res.report);
     } catch (err) {
       setFeedback({ type: 'error', text: (err as Error).message });
+    } finally {
+      setLoadingReports(false);
     }
   };
 
   const loadSettings = async () => {
+    setLoadingSettings(true);
     try {
       const [sRes, aRes] = await Promise.all([
         api.getTenantSettings(token),
@@ -98,17 +134,23 @@ export function AdminMenuPage({ token, user }: { token: string; user: AuthUser }
       setBrandColor(sRes.tenant.brandColor);
       setAvgPrepMinutes(String(sRes.tenant.avgPrepMinutes));
       setPrintAgents(aRes.agents);
+      setSettingsDirty(false);
     } catch (err) {
       setFeedback({ type: 'error', text: (err as Error).message });
+    } finally {
+      setLoadingSettings(false);
     }
   };
 
   const loadPlatformTenants = async () => {
+    setLoadingPlatform(true);
     try {
       const res = await api.listPlatformTenants(token);
       setPlatformTenants(res.tenants);
     } catch (err) {
       setFeedback({ type: 'error', text: (err as Error).message });
+    } finally {
+      setLoadingPlatform(false);
     }
   };
 
@@ -153,6 +195,7 @@ export function AdminMenuPage({ token, user }: { token: string; user: AuthUser }
     }
     const stockVal = dailyStockLimit.trim() === '' ? null : Number(dailyStockLimit);
 
+    setSavingMenu(true);
     try {
       if (editingId) {
         await api.updateMenuItem(token, editingId, {
@@ -164,7 +207,7 @@ export function AdminMenuPage({ token, user }: { token: string; user: AuthUser }
           isInstant,
           dailyStockLimit: stockVal,
         });
-        setFeedback({ type: 'success', text: `Updated ${name}` });
+        setFeedback({ type: 'success', text: `Saved changes to ${name}` });
       } else {
         await api.createMenuItem(token, {
           name,
@@ -176,22 +219,29 @@ export function AdminMenuPage({ token, user }: { token: string; user: AuthUser }
           isInstant,
           dailyStockLimit: stockVal,
         });
-        setFeedback({ type: 'success', text: `Added ${name} to menu` });
+        setFeedback({ type: 'success', text: `Saved ${name} to menu` });
       }
+      setLastMenuSavedAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
       resetForm();
       await loadMenu();
     } catch (err) {
       setFeedback({ type: 'error', text: (err as Error).message });
+    } finally {
+      setSavingMenu(false);
     }
   };
 
   const toggleAvailability = async (item: MenuItem) => {
+    setTogglingItemId(item.id);
     setFeedback(null);
     try {
       await api.updateMenuItem(token, item.id, { isAvailable: !item.isAvailable });
+      setLastMenuSavedAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
       await loadMenu();
     } catch (err) {
       setFeedback({ type: 'error', text: (err as Error).message });
+    } finally {
+      setTogglingItemId(null);
     }
   };
 
@@ -207,17 +257,22 @@ export function AdminMenuPage({ token, user }: { token: string; user: AuthUser }
   };
 
   const handleResetDailyStock = async () => {
+    setResettingStock(true);
     try {
       const res = await api.resetDailyStock(token);
-      setFeedback({ type: 'success', text: `Reset daily stock for ${res.updatedCount} menu item(s).` });
+      setLastMenuSavedAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+      setFeedback({ type: 'success', text: `Saved: Reset daily stock for ${res.updatedCount} menu item(s).` });
       await loadMenu();
     } catch (err) {
       setFeedback({ type: 'error', text: (err as Error).message });
+    } finally {
+      setResettingStock(false);
     }
   };
 
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
+    setSavingSettings(true);
     setFeedback(null);
     try {
       await api.updateTenantSettings(token, {
@@ -226,16 +281,21 @@ export function AdminMenuPage({ token, user }: { token: string; user: AuthUser }
         brandColor,
         avgPrepMinutes: Number(avgPrepMinutes || 4),
       });
-      setFeedback({ type: 'success', text: 'Canteen settings saved.' });
+      setSettingsDirty(false);
+      setLastSettingsSavedAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+      setFeedback({ type: 'success', text: 'All canteen settings saved.' });
       await loadSettings();
     } catch (err) {
       setFeedback({ type: 'error', text: (err as Error).message });
+    } finally {
+      setSavingSettings(false);
     }
   };
 
   const handleCreatePrintAgent = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newAgentName.trim()) return;
+    setCreatingAgent(true);
     try {
       const res = await api.createPrintAgent(token, { name: newAgentName.trim() });
       setCreatedAgentKey(res.apiKey);
@@ -243,11 +303,14 @@ export function AdminMenuPage({ token, user }: { token: string; user: AuthUser }
       await loadSettings();
     } catch (err) {
       setFeedback({ type: 'error', text: (err as Error).message });
+    } finally {
+      setCreatingAgent(false);
     }
   };
 
   const handleCreatePlatformTenant = async (e: React.FormEvent) => {
     e.preventDefault();
+    setCreatingTenant(true);
     setFeedback(null);
     try {
       const res = await api.createPlatformTenant(token, {
@@ -267,10 +330,13 @@ export function AdminMenuPage({ token, user }: { token: string; user: AuthUser }
       await loadPlatformTenants();
     } catch (err) {
       setFeedback({ type: 'error', text: (err as Error).message });
+    } finally {
+      setCreatingTenant(false);
     }
   };
 
   const downloadCsv = async () => {
+    setExportingCsv(true);
     try {
       const blob = await api.exportSalesCsv(token, reportRange);
       const url = URL.createObjectURL(blob);
@@ -281,6 +347,8 @@ export function AdminMenuPage({ token, user }: { token: string; user: AuthUser }
       URL.revokeObjectURL(url);
     } catch (err) {
       setFeedback({ type: 'error', text: (err as Error).message });
+    } finally {
+      setExportingCsv(false);
     }
   };
 
@@ -399,15 +467,20 @@ export function AdminMenuPage({ token, user }: { token: string; user: AuthUser }
                   <span>⚡ Counter-grab (no coupon / staff Done tap)</span>
                 </label>
               </div>
-              <div className="row" style={{ gridColumn: '1 / -1', justifyContent: 'flex-start' }}>
-                <button className="btn btn-primary" type="submit">
-                  {editingId ? 'Save Changes' : '+ Add Item'}
+              <div className="row" style={{ gridColumn: '1 / -1', justifyContent: 'flex-start', gap: 10 }}>
+                <button className="btn btn-primary" type="submit" disabled={savingMenu}>
+                  {savingMenu ? 'Saving…' : editingId ? 'Save Changes' : '+ Add Item'}
                 </button>
                 {editingId && (
-                  <button className="btn btn-outline" type="button" onClick={resetForm}>
+                  <button className="btn btn-outline" type="button" disabled={savingMenu} onClick={resetForm}>
                     Cancel Edit
                   </button>
                 )}
+                {savingMenu ? (
+                  <span className="badge badge-PREPARING">Saving…</span>
+                ) : lastMenuSavedAt ? (
+                  <span className="badge badge-READY">✓ Saved {lastMenuSavedAt}</span>
+                ) : null}
               </div>
             </form>
           </div>
@@ -415,11 +488,18 @@ export function AdminMenuPage({ token, user }: { token: string; user: AuthUser }
           <div className="card stack">
             <div className="row">
               <h3 style={{ margin: 0 }}>Menu Inventory ({items.length})</h3>
-              <button className="btn btn-outline btn-sm" onClick={() => void handleResetDailyStock()}>
-                Reset Daily Stock
+              <button
+                className="btn btn-outline btn-sm"
+                disabled={resettingStock || loadingMenu}
+                onClick={() => void handleResetDailyStock()}
+              >
+                {resettingStock ? 'Resetting…' : 'Reset Daily Stock'}
               </button>
             </div>
-            {items.map((item) => (
+            {loadingMenu ? (
+              <Skeleton count={4} height={54} />
+            ) : (
+              items.map((item) => (
               <div
                 key={item.id}
                 className="row"
@@ -440,20 +520,30 @@ export function AdminMenuPage({ token, user }: { token: string; user: AuthUser }
                   </div>
                 </div>
                 <div className="row" style={{ gap: 8 }}>
-                  <button className="btn btn-outline btn-sm" onClick={() => startEdit(item)}>
+                  <button className="btn btn-outline btn-sm" disabled={togglingItemId === item.id} onClick={() => startEdit(item)}>
                     Edit
                   </button>
                   <button
                     className={`btn btn-sm ${item.isAvailable ? 'btn-danger' : 'btn-green'}`}
+                    disabled={togglingItemId === item.id}
                     onClick={() => toggleAvailability(item)}
                   >
-                    {item.isAvailable ? 'Mark Sold Out' : 'Mark Available'}
+                    {togglingItemId === item.id
+                      ? 'Saving…'
+                      : item.isAvailable
+                        ? 'Mark Sold Out'
+                        : 'Mark Available'}
                   </button>
                 </div>
               </div>
-            ))}
+              ))
+            )}
           </div>
         </>
+      )}
+
+      {subTab === 'analytics' && loadingAnalytics && !analytics && (
+        <Skeleton count={3} height={96} />
       )}
 
       {subTab === 'analytics' && analytics && (
@@ -566,13 +656,15 @@ export function AdminMenuPage({ token, user }: { token: string; user: AuthUser }
                   {r.toUpperCase()}
                 </button>
               ))}
-              <button className="btn btn-dark btn-sm" onClick={() => void downloadCsv()}>
-                Export CSV
+              <button className="btn btn-dark btn-sm" disabled={exportingCsv} onClick={() => void downloadCsv()}>
+                {exportingCsv ? 'Exporting…' : 'Export CSV'}
               </button>
             </div>
           </div>
 
-          {report && (
+          {loadingReports && !report ? (
+            <Skeleton count={2} height={80} />
+          ) : report && (
             <div className="stack">
               <div className="muted">
                 Window: {report.fromDate} → {report.toDate}
@@ -608,7 +700,19 @@ export function AdminMenuPage({ token, user }: { token: string; user: AuthUser }
       {subTab === 'settings' && (
         <div className="stack">
           <div className="card stack">
-            <h2 style={{ margin: 0 }}>Canteen Brand, GST &amp; Queue Settings</h2>
+            <div className="row">
+              <h2 style={{ margin: 0 }}>Canteen Brand, GST &amp; Queue Settings</h2>
+              {savingSettings ? (
+                <span className="badge badge-PREPARING">Saving…</span>
+              ) : settingsDirty ? (
+                <span className="badge badge-PREPARING">Unsaved changes</span>
+              ) : lastSettingsSavedAt ? (
+                <span className="badge badge-READY">✓ Saved {lastSettingsSavedAt}</span>
+              ) : null}
+            </div>
+            {loadingSettings && !tenantSettings ? (
+              <Skeleton count={2} height={70} />
+            ) : (
             <form className="grid-2" onSubmit={handleSaveSettings}>
               <div>
                 <label className="label">GSTIN (optional)</label>
@@ -616,7 +720,10 @@ export function AdminMenuPage({ token, user }: { token: string; user: AuthUser }
                   className="input"
                   placeholder="e.g. 27AABCU9603R1ZM"
                   value={gstNumber}
-                  onChange={(e) => setGstNumber(e.target.value)}
+                  onChange={(e) => {
+                    setGstNumber(e.target.value);
+                    setSettingsDirty(true);
+                  }}
                 />
               </div>
               <div>
@@ -628,7 +735,10 @@ export function AdminMenuPage({ token, user }: { token: string; user: AuthUser }
                   min="0"
                   max="28"
                   value={gstPercent}
-                  onChange={(e) => setGstPercent(e.target.value)}
+                  onChange={(e) => {
+                    setGstPercent(e.target.value);
+                    setSettingsDirty(true);
+                  }}
                 />
               </div>
               <div>
@@ -637,7 +747,10 @@ export function AdminMenuPage({ token, user }: { token: string; user: AuthUser }
                   className="input"
                   type="color"
                   value={brandColor}
-                  onChange={(e) => setBrandColor(e.target.value)}
+                  onChange={(e) => {
+                    setBrandColor(e.target.value);
+                    setSettingsDirty(true);
+                  }}
                 />
               </div>
               <div>
@@ -648,15 +761,19 @@ export function AdminMenuPage({ token, user }: { token: string; user: AuthUser }
                   min="1"
                   max="60"
                   value={avgPrepMinutes}
-                  onChange={(e) => setAvgPrepMinutes(e.target.value)}
+                  onChange={(e) => {
+                    setAvgPrepMinutes(e.target.value);
+                    setSettingsDirty(true);
+                  }}
                 />
               </div>
               <div style={{ gridColumn: '1 / -1' }}>
-                <button className="btn btn-primary" type="submit">
-                  Save Settings
+                <button className="btn btn-primary" type="submit" disabled={savingSettings}>
+                  {savingSettings ? 'Saving…' : 'Save Settings'}
                 </button>
               </div>
             </form>
+            )}
             {tenantSettings && (
               <div className="muted">
                 Tenant Slug: <code>{tenantSettings.slug}</code> • Payment Keys:{' '}
@@ -675,8 +792,8 @@ export function AdminMenuPage({ token, user }: { token: string; user: AuthUser }
                 value={newAgentName}
                 onChange={(e) => setNewAgentName(e.target.value)}
               />
-              <button className="btn btn-dark" type="submit">
-                + Generate Key
+              <button className="btn btn-dark" type="submit" disabled={creatingAgent}>
+                {creatingAgent ? 'Generating…' : '+ Generate Key'}
               </button>
             </form>
             {createdAgentKey && (
@@ -705,8 +822,8 @@ export function AdminMenuPage({ token, user }: { token: string; user: AuthUser }
         <div className="card stack">
           <div className="row">
             <h2 style={{ margin: 0 }}>Security &amp; Operations Audit Log</h2>
-            <button className="btn btn-outline btn-sm" onClick={() => void loadAuditLogs()}>
-              Refresh
+            <button className="btn btn-outline btn-sm" disabled={loadingAudit} onClick={() => void loadAuditLogs()}>
+              {loadingAudit ? 'Loading…' : 'Refresh'}
             </button>
           </div>
           <div className="row" style={{ gap: 8 }}>
@@ -742,7 +859,9 @@ export function AdminMenuPage({ token, user }: { token: string; user: AuthUser }
             </button>
           </div>
 
-          {auditLogs.length === 0 ? (
+          {loadingAudit ? (
+            <Skeleton count={4} height={54} />
+          ) : auditLogs.length === 0 ? (
             <p className="muted">No audit log entries match the current filter.</p>
           ) : (
             <div className="stack">
@@ -822,8 +941,8 @@ export function AdminMenuPage({ token, user }: { token: string; user: AuthUser }
                 />
               </div>
               <div style={{ gridColumn: '1 / -1' }}>
-                <button className="btn btn-primary" type="submit">
-                  Create Canteen Tenant
+                <button className="btn btn-primary" type="submit" disabled={creatingTenant}>
+                  {creatingTenant ? 'Creating…' : 'Create Canteen Tenant'}
                 </button>
               </div>
             </form>
@@ -831,14 +950,18 @@ export function AdminMenuPage({ token, user }: { token: string; user: AuthUser }
 
           <div className="card stack">
             <h3 style={{ margin: 0 }}>Registered Tenants ({platformTenants.length})</h3>
-            {platformTenants.map((t) => (
+            {loadingPlatform ? (
+              <Skeleton count={2} height={48} />
+            ) : (
+              platformTenants.map((t) => (
               <div key={t.id} className="row" style={{ borderBottom: '1px solid var(--border)', paddingBottom: 8 }}>
                 <div>
                   <strong>{t.name}</strong> <span className="muted">({t.slug})</span>
                 </div>
                 <span className="badge badge-READY">{t.isActive ? 'ACTIVE' : 'SUSPENDED'}</span>
               </div>
-            ))}
+              ))
+            )}
           </div>
         </div>
       )}
